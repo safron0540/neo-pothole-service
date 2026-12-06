@@ -21,6 +21,9 @@ import type {
   EventOut,
   NoteOut,
   RequestsQuery,
+  ReportQuery,
+  DistrictCountRow,
+  DistrictReportRow,
   Role,
   StatusChange,
   StreetIn,
@@ -196,6 +199,16 @@ export const realApi = {
     const formData = new FormData();
     formData.append('image', image);
     return request<ContractorRequestOut>(`/contractor/requests/${id}/complete`, { method: 'POST', body: formData });
+  },
+
+  getDistrictReport: async (params: ReportQuery): Promise<DistrictReportRow[]> => {
+    const query = qs({ ...params, group_by: 'district' });
+    const [counts, times] = await Promise.all([
+      request<{ rows: DistrictCountRow[] }>(`/reports/count${query}`),
+      request<{ rows: Pick<DistrictReportRow, 'key' | 'avg_hours'>[] }>(`/reports/avg-time${query}`),
+    ]);
+    const hoursByDistrict = new Map(times.rows.map((row) => [row.key.id, row.avg_hours]));
+    return counts.rows.map((row) => ({ ...row, avg_hours: hoursByDistrict.get(row.key.id) ?? null }));
   },
 
   // --- Карта ---
