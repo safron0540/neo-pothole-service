@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useRef, useMemo, type ReactNode } from 'react';
 import { Pagination } from '../../components/Pagination';
 import { api, ApiError } from '../../api';
 import type {
@@ -72,46 +72,142 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
   const [queueTick, setQueueTick] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(focusRequestId);
 
-  // ---- Очередь «На проверке»: сортировку и страницы делает бэкенд ----
-  const queueKey = `${queueTab}|${page}|${queueTick}`;
-  const [queue, setQueue] = useState<{
-    key: string;
+
+    const [queue, setQueue] = useState<{
+    tick: number;
     items: DispatcherRequestSummary[];
-    total: number;
     error?: string;
   } | null>(null);
 
+  const [now, setNow] = useState(Date.now);
+
   useEffect(() => {
     let cancelled = false;
-    api
-      .getRequests({
-        // «Новые» — на проверке; «На уточнении» — ждут ответа заявителя; «Просроченные» — оба статуса с просроченным сроком
-        status: queueTab === 'clarify' ? ['needs_clarification'] : queueTab === 'overdue' ? ['on_review', 'needs_clarification'] : ['on_review'],
-        overdue: queueTab === 'overdue' ? true : undefined,
-        sort: 'priority',
-        limit: PAGE_SIZE,
-        offset: (page - 1) * PAGE_SIZE,
-      })
-      .then((data) => {
+
+    async function loadQueue() {
+      const rows = new Map<number, DispatcherRequestSummary>();
+      let offset = 0;
+
+      while (!cancelled) {
+        const batch = await api.getRequests({
+          status: ['on_review', 'needs_clarification'],
+          sort: 'priority',
+          limit: 200,
+          offset,
+        });
+
         if (cancelled) return;
-        // Решили последнюю заявку на странице — возвращаемся на предыдущую
-        if (data.items.length === 0 && data.total > 0 && page > 1) {
-          setPage(page - 1);
-          return;
+
+        for (const row of batch.items) {
+          rows.set(row.id, row);
         }
-        setQueue({ key: queueKey, items: data.items, total: data.total });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setQueue({ key: queueKey, items: [], total: 0, error: errorText(err) });
-      });
+
+        offset += batch.items.length;
+        if (batch.items.length === 0 || offset >= batch.total) break;
+      }
+
+      setNow(Date.now());
+      setQueue({ tick: queueTick, items: Array.from(rows.values()) });
+    }
+
+    loadQueue().catch((err: unknown) => {
+      if (!cancelled) {
+        setQueue({ tick: queueTick, items: [], error: errorText(err) });
+      }
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [queueKey, queueTab, page]);
+  }, [queueTick]);
 
-  const isQueueLoading = queue?.key !== queueKey;
-  const items = queue?.items ?? [];
-  const total = queue?.total ?? 0;
+  // Обновляем вкладки, когда наступает ближайший срок заявки.
+  useEffect(() => {
+    let nextDue = Infinity;
+
+    for (const row of queue?.items ?? []) {
+      const due = Date.parse(row.planned_due_at ?? '');
+      if (due > now && due < nextDue) nextDue = due;
+    }
+
+    if (!Number.isFinite(nextDue)) return;
+
+    const delay = Math.min(2_147_483_647, Math.max(0, nextDue - Date.now()));
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+
+    return () => window.clearTimeout(timer);
+  }, [queue, now]);
+
+  const isQueueLoading = queue?.tick !== queueTick;
+
+  const filtered = useMemo(() => {
+    return (queue?.items ?? []).filter((row) => {
+      const expired =
+        row.planned_due_at != null && Date.parse(row.planned_due_at) <= now;
+
+      if (queueTab === 'overdue') return expired;
+      if (expired) return false;
+
+      const status = queueTab === 'new' ? 'on_review' : 'needs_clarification';
+      return row.status.code === status;
+    });
+  }, [queue, queueTab, now]);
+
+  const total = filtered.length;
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const visiblePage = Math.min(page, lastPage);
+
+  const items = useMemo(() => {
+    const start = (visiblePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, visiblePage]);
+
+  useEffect(() => {
+    if (!isQueueLoading && page !== visiblePage) {
+      setPage(visiblePage);
+    }
+  }, [isQueueLoading, page, visiblePage]);
+
+  // ---- Очередь «На проверке»: сортировку и страницы делает бэкенд ----
+  // const queueKey = `${queueTab}|${page}|${queueTick}`;
+  // const [queue, setQueue] = useState<{
+  //   key: string;
+  //   items: DispatcherRequestSummary[];
+  //   total: number;
+  //   error?: string;
+  // } | null>(null);
+
+  // useEffect(() => {
+  //   let cancelled = false;
+  //   api
+  //     .getRequests({
+  //       // «Новые» — на проверке; «На уточнении» — ждут ответа заявителя; «Просроченные» — оба статуса с просроченным сроком
+  //       status: queueTab === 'clarify' ? ['needs_clarification'] : queueTab === 'overdue' ? ['on_review', 'needs_clarification'] : ['on_review'],
+  //       overdue: queueTab === 'overdue' ? true : undefined,
+  //       sort: 'priority',
+  //       limit: PAGE_SIZE,
+  //       offset: (page - 1) * PAGE_SIZE,
+  //     })
+  //     .then((data) => {
+  //       if (cancelled) return;
+  //       // Решили последнюю заявку на странице — возвращаемся на предыдущую
+  //       if (data.items.length === 0 && data.total > 0 && page > 1) {
+  //         setPage(page - 1);
+  //         return;
+  //       }
+  //       setQueue({ key: queueKey, items: data.items, total: data.total });
+  //     })
+  //     .catch((err: unknown) => {
+  //       if (!cancelled) setQueue({ key: queueKey, items: [], total: 0, error: errorText(err) });
+  //     });
+  //   return () => {
+  //     cancelled = true;
+  //   };
+  // }, [queueKey, queueTab, page]);
+
+  // const isQueueLoading = queue?.key !== queueKey;
+  // const items = queue?.items ?? [];
+  // const total = queue?.total ?? 0;
 
   // ---- Миниатюры фото в карточках очереди ----
   // В списке заявок API фото не отдаёт (только в карточке заявки), поэтому для видимых карточек запрашиваем
@@ -426,7 +522,7 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
           >
             {detail.status.label}
           </span>
-          <span className="text-xs font-light text-neutral-500">v.{detail.version}</span>
+          
         </div>
         <p className="text-xs font-light text-neutral-600">
           Подано {formatDateTime(detail.detected_at).replace(' ', ' в ')}

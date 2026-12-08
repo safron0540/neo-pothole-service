@@ -206,6 +206,27 @@ export interface MergeRequest {
   version: number;
 }
 
+// Для месячной сводки используем разрез по районам обоих отчётов.
+export interface ReportQuery {
+  detected_from: string;
+  detected_to: string;
+  district_id?: number;
+  contractor_id?: number;
+  street_group?: StreetGroupCode;
+}
+
+export interface DistrictCountRow {
+  key: { id: number | null; name: string };
+  total: number;
+  done: number;
+  done_on_time: number;
+  overdue: number;
+}
+
+export interface DistrictReportRow extends DistrictCountRow {
+  avg_hours: number | null;
+}
+
 // ---------- Карта ----------
 export interface MapPoint {
   id: number;

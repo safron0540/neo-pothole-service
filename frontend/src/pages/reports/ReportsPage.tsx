@@ -28,7 +28,8 @@ const MOCK_REPORT_DATA: ReportRow[] = [
   { number: '10', group: 'Б', district: 'Аникино (Кировский)', contractor: 'МУП «Автодор-Север»', totalDefects: 66, inTime: 63, overdue: 3, avgTime: 17.1 },
 ];
 
-const PERIODS = ['Сентябрь 2026', 'Август 2026', 'Июль 2026', 'Май 2024', 'Апрель 2024'];
+// const PERIODS = ['Сентябрь 2026', 'Август 2026', 'Июль 2026', 'Май 2024', 'Апрель 2024'];
+
 
 export default function ReportsPage() {
   const [reportType, setReportType] = useState<'count' | 'time'>('count');
@@ -139,13 +140,17 @@ export default function ReportsPage() {
           </span>
           {!isGenerated && <span className="text-xs text-neutral-600">ДД.ММ.ГГГГ</span>}
         </div>
-        <IconSelect iconName="field-calendar" ariaLabel="Отчётный период" value={period} onChange={setPeriod} placeholder="Выберите период...">
-          {PERIODS.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </IconSelect>
+        <input
+        type="month"
+        aria-label="Отчётный период"
+        value={period}
+        onChange={(event) => {
+          setPeriod(event.target.value);
+          setPage(1);
+          setIsGenerated(false);
+         }}
+  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-800"
+/>
       </div>
 
       <div className="flex flex-col gap-1.5">

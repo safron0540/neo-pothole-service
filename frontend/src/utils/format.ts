@@ -1,6 +1,22 @@
 // Все даты в интерфейсе показываем по Томску, независимо от часового пояса браузера
 export const TOMSK_TZ = 'Asia/Tomsk';
 
+// Границы месяца для API: от полуночи первого числа до начала следующего месяца.
+export function reportMonthRange(month: string) {
+  const start = new Date(`${month}-01T00:00:00Z`);
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TOMSK_TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  function tomskMidnight(day: Date) {
+    // В Томске в полночь UTC уже утро тех же суток, в том числе для архивных дат.
+    const [hours, minutes, seconds] = clock.format(day).split(':').map(Number);
+    return new Date(day.getTime() - ((hours * 60 + minutes) * 60 + seconds) * 1000).toISOString();
+  }
+  return { detected_from: tomskMidnight(start), detected_to: tomskMidnight(end) };
+}
+
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);

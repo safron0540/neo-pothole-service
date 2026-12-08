@@ -10,6 +10,7 @@ import type {
   DispatcherRequestOut,
   DispatcherRequestSummary,
   DistrictOut,
+  DistrictReportRow,
   EventOut,
   EventType,
   GeoLineString,
@@ -324,7 +325,7 @@ function matches(r: Rec, q: RequestsQuery): boolean {
   if (q.duplicate && !(r.duplicates_count > 0 || r.duplicate_of_id !== null)) return false;
   if (q.overdue && !isOverdue(r)) return false;
   if (q.detected_from && r.detected_at < q.detected_from) return false;
-  if (q.detected_to && r.detected_at > q.detected_to) return false;
+  if (q.detected_to && r.detected_at >= q.detected_to) return false;
   return true;
 }
 
@@ -424,6 +425,30 @@ export function createDemoApi(): RealApi {
         return da !== db ? da.localeCompare(db) : a.detected_at.localeCompare(b.detected_at);
       });
       return paginate(list.map(toSummary), q.limit, q.offset);
+    },
+
+    getDistrictReport: async (params) => {
+      await sleep();
+      const groups = new Map<number | null, DistrictReportRow & { hours: number }>();
+      for (const r of requests.filter((item) => matches(item, params))) {
+        const row = groups.get(r.district_id) ?? {
+          key: refDistrict(r.district_id) ?? { id: null, name: 'Не указан' },
+          total: 0, done: 0, done_on_time: 0, overdue: 0, avg_hours: null, hours: 0,
+        };
+        row.total++;
+        const due = dueAt(r);
+        if (r.status === 'done' && r.completed_at) {
+          row.done++;
+          row.hours += (Date.parse(r.completed_at) - Date.parse(r.detected_at)) / HOUR;
+          if (due && r.completed_at <= due) row.done_on_time++;
+        }
+        if ((r.status === 'accepted' || r.status === 'in_progress') && isOverdue(r)) row.overdue++;
+        groups.set(r.district_id, row);
+      }
+      return Array.from(groups.values(), ({ hours, ...row }) => ({
+        ...row, avg_hours: row.done ? Math.round(hours / row.done * 10) / 10 : null,
+      })).sort((a, b) => Number(a.key.id === null) - Number(b.key.id === null)
+        || b.total - a.total || a.key.name.localeCompare(b.key.name, 'ru'));
     },
 
     getRequestById: async (id) => {
