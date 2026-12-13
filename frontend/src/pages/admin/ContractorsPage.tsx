@@ -1,40 +1,17 @@
 import { useState, useMemo, useEffect, type FormEvent } from 'react';
 import { Pagination } from '../../components/Pagination';
 import { api } from '../../api';
-import type { ContractorIn, ContractorOut, GeoMultiPolygon } from '../../api';
+import type { ContractorIn, ContractorOut, ContractorRating, DispatcherRequestSummary, GeoMultiPolygon } from '../../api';
 import { useReference } from '../../data/useReference';
 import { useContractorDistricts } from '../../data/contractorDistricts';
 import { useContractorContacts } from '../../data/useContractorContacts';
-import { shortDistrict } from '../../utils/format';
+import { formatDateTime, formatHM, reportMonthRange, shortDistrict, TOMSK_TZ } from '../../utils/format';
 
 import { Icon } from '../../components/Icon';
-import { Dropdown } from '../../components/Dropdown';
+import { STATUS_COLOR } from '../../data/reference';
 import { CloseIcon } from '../../components/UiIcons';
-// Показатели и история заявок появятся с этапом 2 API (отчёты, рейтинг): пока одинаковые для всех подрядчиков
-const DEMO_STATS = {
-  total: 142,
-  closed: 138,
-  inProgress: 4,
-  onTimePercent: 96.4,
-  onTimeCount: 137,
-  delayedCount: 5,
-  avgTimeHours: 18.4,
-};
-
-interface DemoTask {
-  address: string;
-  assigned: string;
-  duration: string;
-  overdueBy?: string;
-  status: 'Выполнено' | 'В работе';
-}
-
-const DEMO_TASKS: DemoTask[] = [
-  { assigned: '28.04.2025, 14:32', address: 'ул. Вершинина, 24', duration: '14 ч 20 мин', status: 'Выполнено' },
-  { assigned: '26.04.2025, 09:15', address: 'Иркутский тракт, 19', duration: '19 ч 45 мин', status: 'Выполнено' },
-  { assigned: '24.04.2025, 11:50', address: 'ул. Вершинина, 24', duration: '26 ч 10 мин', overdueBy: '+2 ч 10 мин', status: 'В работе' },
-  { assigned: '22.04.2025, 16:00', address: 'ул. Вершинина, 24', duration: '12 ч 10 мин', status: 'В работе' },
-];
+const PAGE_SIZE = 4;
+type Task = DispatcherRequestSummary & { completed_at: string | null };
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Неизвестная ошибка');
 
@@ -55,25 +32,52 @@ function parseZone(raw: string): { zone: GeoMultiPolygon | null } | { error: str
 export default function ContractorsPage() {
   const { contractors, districts, error: referenceError, reload } = useReference();
 
-  const [period, setPeriod] = useState('Апрель 2025');
+  const [period, setPeriod] = useState(() => new Intl.DateTimeFormat('sv-SE', { timeZone: TOMSK_TZ, year: 'numeric', month: '2-digit' }).format(new Date()));
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 4;
+
 
   // Пока подрядчик не выбран, справа подсказка «Выберите подрядчика из списка слева» (как в макете)
   const selected: ContractorOut | null = contractors.find((c) => c.id === selectedId) ?? null;
   const { assignments } = useContractorDistricts();
   const contacts = useContractorContacts();
 
-  // Демо-история: строки повторяются по кругу, номера заявок меняются от страницы к странице
-  const currentTasks = useMemo(
-    () =>
-      DEMO_TASKS.map((task, i) => ({
-        ...task,
-        id: i === 0 && page === 1 ? 'ID' : `№ ЗЯ-2024-${String(908 - (page - 1) * PAGE_SIZE - i * 4).padStart(4, '0')}`,
-      })),
-    [page]
-  );
+  const range = useMemo(() => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(period) ? reportMonthRange(period) : null, [period]);
+  const [ratings, setRatings] = useState<{ period: string; rows: ContractorRating[]; error?: string }>();
+  const historyKey = `${selectedId}/${period}/${page}`;
+  const [history, setHistory] = useState<{ key: string; tasks: Task[]; total: number; error?: string }>();
+  useEffect(() => {
+    if (!range) return;
+    let active = true;
+    api.getContractorRatings(range)
+      .then((rows) => { if (active) setRatings({ period, rows }); })
+      .catch((err) => { if (active) setRatings({ period, rows: [], error: errorText(err) }); });
+    return () => { active = false; };
+  }, [period, range]);
+
+  useEffect(() => {
+    if (!selectedId || !range) return;
+    let active = true;
+    async function load() {
+      const result = await api.getRequests({ ...range, contractor_id: selectedId!, sort: 'detected_at',
+        limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+      if (!active) return;
+      if (page > 1 && !result.items.length) {
+        setPage(Math.max(1, Math.ceil(result.total / PAGE_SIZE)));
+        return;
+      }
+      const tasks = await Promise.all(result.items.map(async (row) => ({
+        ...row, completed_at: row.status.code === 'done' ? (await api.getRequestById(row.id)).completed_at : null,
+      })));
+      if (active) setHistory({ key: historyKey, tasks, total: result.total });
+    }
+    load().catch((err) => { if (active) setHistory({ key: historyKey, tasks: [], total: 0, error: errorText(err) }); });
+    return () => { active = false; };
+  }, [historyKey, selectedId, range, page]);
+
+  const rating = ratings?.period === period ? ratings.rows.find((row) => row.contractor.id === selectedId) : undefined;
+  const result = history?.key === historyKey ? history : undefined;
+  const loadError = (ratings?.period === period && ratings.error) || result?.error;
 
   // ---- Форма подрядчика ----
   const [modal, setModal] = useState(false); // окно «Новый подрядчик»
@@ -107,6 +111,7 @@ export default function ContractorsPage() {
     setSaving(true);
     try {
       const created = await api.createContractor(body);
+      setPage(1);
       setSelectedId(created.id);
       await reload();
       setModal(false);
@@ -144,16 +149,8 @@ export default function ContractorsPage() {
             <Icon name="calendar" className="h-4 w-[15px] shrink-0 text-red-700" />
             <span className="flex flex-col">
               <span className="text-xs font-light text-neutral-600">Отчётный период</span>
-              <Dropdown
-                value={period}
-                onChange={setPeriod}
-                ariaLabel="Отчётный период"
-                wrapperClassName="relative block w-[124px] pt-0.5"
-                className="bg-transparent text-sm leading-5 text-neutral-800"
-              >
-                <option value="Апрель 2025">Апрель 2025</option>
-                <option value="Май 2025">Май 2025</option>
-              </Dropdown>
+              <input aria-label="Отчётный период" type="month" value={period}
+                onChange={(e) => { setPeriod(e.target.value); setPage(1); }} />
             </span>
           </label>
         </div>
@@ -199,17 +196,8 @@ export default function ContractorsPage() {
                     <div className="flex items-center justify-between rounded-lg bg-neutral-100 px-[10px] pb-[10px] pt-3">
                       <div className="flex items-center gap-2 text-xs text-neutral-600">
                         <Icon name="info" className="h-[15px] w-[15px] shrink-0" />
-                        <span>
-                          Нет данных за
-                          <br />
-                          выбранный месяц
-                        </span>
+                        <span>Подрядчик неактивен</span>
                       </div>
-                      <span className="text-xs text-neutral-600">
-                        Показатели не
-                        <br />
-                        рассчитываются
-                      </span>
                     </div>
                   )}
                 </div>
@@ -248,16 +236,19 @@ export default function ContractorsPage() {
                   </div>
                 </div>
 
+                {loadError && <p role="alert" className="text-red-700">{loadError}</p>}
+                {!range && <p>Выберите отчётный месяц</p>}
+                {range && !loadError && (!result || ratings?.period !== period) && <p role="status">Загрузка данных…</p>}
                 <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3">
                   <div className="flex h-44 flex-col justify-between rounded-xl bg-neutral-100 p-4">
                     <div className="flex items-start justify-between text-sm leading-[normal] text-neutral-600">
                       <span>ВСЕГО ЗАЯВОК ЗА<br />ПЕРИОД</span>
                       <Icon name="ctr-kpi-requests" className="h-4 w-[15px] text-red-700" />
                     </div>
-                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{DEMO_STATS.total}</div>
+                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{result && !result.error ? result.total : '—'}</div>
                     <div className="flex items-center justify-between text-xs text-neutral-600">
-                      <span>{DEMO_STATS.closed} закрыто</span>
-                      <span className="text-red-700">{DEMO_STATS.inProgress} в работе</span>
+                      <span>{rating?.done ?? '—'} закрыто</span>
+                      <span className="text-red-700">{rating?.in_progress ?? '—'} в работе</span>
                     </div>
                   </div>
 
@@ -266,10 +257,10 @@ export default function ContractorsPage() {
                       <span>ДОЛЯ ВЫПОЛНЕННЫХ<br />В СРОК</span>
                       <Icon name="ctr-kpi-on-time" className="h-[18px] w-3 text-red-700" />
                     </div>
-                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{DEMO_STATS.onTimePercent}%</div>
+                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{rating?.on_time_share == null ? '—' : (rating.on_time_share * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '%'}</div>
                     <div className="flex items-center justify-between text-xs text-neutral-600">
-                      <span>{DEMO_STATS.onTimeCount} вовремя</span>
-                      <span className="text-red-700">{DEMO_STATS.delayedCount} с задержкой</span>
+                      <span>{rating?.done_on_time ?? '—'} вовремя</span>
+                      <span className="text-red-700">{rating?.overdue_now ?? '—'} просрочено сейчас</span>
                     </div>
                   </div>
 
@@ -278,7 +269,7 @@ export default function ContractorsPage() {
                       <span>СРЕДНЕЕ ВРЕМЯ<br />РЕМОНТА</span>
                       <Icon name="ctr-kpi-time" className="h-[13px] w-4 text-red-700" />
                     </div>
-                    <div className="text-2xl font-bold leading-normal text-neutral-800">{DEMO_STATS.avgTimeHours} ч</div>
+                    <div className="text-2xl font-bold leading-normal text-neutral-800">{rating?.avg_hours == null ? '—' : rating.avg_hours.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' ч'}</div>
                     <div />
                   </div>
                 </div>
@@ -291,46 +282,46 @@ export default function ContractorsPage() {
                     <br />
                     подрядчика
                   </h3>
-                  <span className="text-sm text-neutral-600">({DEMO_STATS.total} заявки в {period.replace('Апрель', 'Апреле').replace('Май', 'Мае')})</span>
+                  <span className="text-sm text-neutral-600">{period}</span>
                 </div>
 
                 <div className="overflow-x-auto">
                   <div className="flex min-w-[680px] flex-col gap-2">
                     <div className="grid grid-cols-10 rounded-lg bg-neutral-100 px-4 py-2 section-label">
-                      <div className="col-span-3">ID и дата назначения</div>
+                      <div className="col-span-3">ID и дата обнаружения</div>
                       <div className="col-span-3">Адрес дефекта</div>
-                      <div className="col-span-2 text-right">Время работ</div>
+                      <div className="col-span-2 text-right">Время устранения</div>
                       <div className="col-span-2 text-right">Статус заявки</div>
                     </div>
 
-                    {currentTasks.map((task) => {
-                      const overdue = !!task.overdueBy;
+                    {result && !result.error && result.total === 0 && <p>За выбранный месяц заявок нет</p>}
+                    {result?.tasks.map((task) => {
+                      const overdue = task.is_overdue || Boolean(task.completed_at && task.planned_due_at && Date.parse(task.completed_at) > Date.parse(task.planned_due_at));
                       return (
                         <div
-                          key={`${page}-${task.assigned}-${task.address}`}
+                          key={task.id}
                           className={`grid grid-cols-10 items-center rounded-xl px-4 py-[14px] shadow-[0_1px_1.5px_rgba(0,0,0,0.02)] ${
                             overdue ? 'bg-[rgba(255,218,214,0.2)]' : 'bg-neutral-100'
                           }`}
                         >
                           <div className="col-span-3">
                             <div className={`text-sm leading-5 ${overdue ? 'text-red-700' : 'text-neutral-800'}`}>{task.id}</div>
-                            <div className="text-xs leading-4 text-neutral-600">{task.assigned}</div>
+                            <div className="text-xs leading-4 text-neutral-600">{formatDateTime(task.detected_at)}</div>
                           </div>
                           <div className="col-span-3 flex items-center gap-1.5 pr-2 text-sm text-neutral-800">
                             <Icon name="map-pin" className="h-[13px] w-[9px] shrink-0 text-red-700" />
-                            <span className="truncate">{task.address}</span>
+                            <span className="truncate">{task.address ?? '—'}</span>
                           </div>
                           <div className="col-span-2 flex flex-col items-end gap-0.5 pt-0.5">
-                            <span className={`text-sm leading-5 ${overdue ? 'text-red-700' : 'text-neutral-800'}`}>{task.duration}</span>
-                            <span className="text-xs font-bold text-red-700">{overdue ? task.overdueBy : 'Норма: 24 ч'}</span>
+                            <span className={`text-sm leading-5 ${overdue ? 'text-red-700' : 'text-neutral-800'}`}>{task.completed_at ? formatHM((Date.parse(task.completed_at) - Date.parse(task.detected_at)) / 60000) : '—'}</span>
+                            <span className="text-xs font-bold text-red-700">{task.planned_due_at && `Срок: ${formatDateTime(task.planned_due_at)}`}</span>
                           </div>
                           <div className="col-span-2 flex justify-end">
                             <span
-                              className={`flex h-5 w-[90px] items-center justify-center rounded-xl text-xs font-light ${
-                                task.status === 'Выполнено' ? 'bg-[#2E9E4F] text-white' : 'bg-[#F2B705] text-neutral-800'
-                              }`}
+                              className="rounded-xl px-2 py-1 text-xs text-white"
+                              style={{ backgroundColor: STATUS_COLOR[task.status.code] }}
                             >
-                              {task.status}
+                              {task.status.label}
                             </span>
                           </div>
                         </div>
@@ -339,13 +330,13 @@ export default function ContractorsPage() {
                   </div>
                 </div>
 
-                <Pagination
+                {result && !result.error && <Pagination
                   currentPage={page}
-                  totalItems={DEMO_STATS.total}
+                  totalItems={result.total}
                   pageSize={PAGE_SIZE}
                   onPageChange={setPage}
                   itemLabel="заявок за выбранный период"
-                />
+                />}
               </div>
             </div>
           )}

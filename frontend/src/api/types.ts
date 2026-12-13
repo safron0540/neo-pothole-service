@@ -215,6 +215,16 @@ export interface ReportQuery {
   street_group?: StreetGroupCode;
 }
 
+export interface ContractorRating {
+  contractor: Ref;
+  done: number;
+  done_on_time: number;
+  in_progress: number;
+  overdue_now: number;
+  avg_hours: number | null;
+  on_time_share: number | null;
+}
+
 export interface DistrictCountRow {
   key: { id: number | null; name: string };
   total: number;

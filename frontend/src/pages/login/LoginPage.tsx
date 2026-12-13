@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import logoImg from '../../assets/logo.svg';
-import { api, ApiError, IS_DEMO, DEMO_ACCOUNTS, DEMO_PASSWORD } from '../../api';
+import { api, ApiError } from '../../api';
 
-import { HardHatIcon, KeyIcon, Spinner, UserIcon } from '../../components/UiIcons';
+import { Spinner } from '../../components/UiIcons';
 interface LoginPageProps {
   onLogin: (role: 'dispatcher' | 'contractor') => void;
 }
@@ -39,11 +39,6 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
     }
   }
 
-  function fillDemo(demoLogin: string) {
-    setLogin(demoLogin);
-    setPassword(DEMO_PASSWORD);
-    setErrorMessage(null);
-  }
 
   return (
     <main className="flex min-h-screen w-full flex-col items-center justify-center gap-4 bg-white px-4 py-8">
@@ -92,43 +87,6 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         </form>
       </div>
 
-      {IS_DEMO && (
-        <div className="w-full max-w-[460px] rounded-2xl border border-neutral-200 bg-white p-4">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-light text-neutral-600">
-            <KeyIcon className="h-3.5 w-3.5" />
-            <span>Демо-режим: данные в браузере, сервер не нужен. Нажмите, чтобы подставить логин и пароль</span>
-          </div>
-          <ul className="space-y-1.5">
-            {DEMO_ACCOUNTS.map((a) => (
-              <li key={a.login}>
-                <button
-                  type="button"
-                  onClick={() => fillDemo(a.login)}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                    login.trim() === a.login ? 'border-red-700 bg-red-50' : 'border-neutral-200 bg-white hover:bg-neutral-100'
-                  }`}
-                >
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                      a.role === 'dispatcher' ? 'bg-neutral-200 text-neutral-700' : 'bg-orange-100 text-orange-800'
-                    }`}
-                  >
-                    {a.role === 'dispatcher' ? <UserIcon className="h-4 w-4" /> : <HardHatIcon className="h-4 w-4" />}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-bold text-neutral-800">
-                      {a.label} · {a.name}
-                    </span>
-                    <span className="block truncate text-xs font-light text-neutral-600">
-                      {a.login} / {DEMO_PASSWORD}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </main>
   );
 }
