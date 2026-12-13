@@ -57,6 +57,9 @@ function describeEvent(e: EventOut): string {
     const to = typeof e.payload.to === 'string' ? statusLabel(e.payload.to) : '';
     return from ? `${from} → ${to}` : to || EVENT_LABEL.status_changed;
   }
+  if (e.type === 'merged' && typeof e.payload.merged_id === 'number') {
+    return `Присоединена заявка № ${e.payload.merged_id}`;
+  }
   return EVENT_LABEL[e.type] ?? e.type;
 }
 
@@ -407,6 +410,12 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
               key={current.detail.id}
               detail={current.detail}
               events={current.events}
+              onMerged={(source, target) => {
+                setSelectedId((id) => id === source ? target : id);
+                setNotice({ type: 'ok', text: `Заявка № ${source} объединена с основной № ${target}.` });
+                setQueueTick((t) => t + 1);
+                setDetailTick((t) => t + 1);
+              }}
               onDecided={handleDecided}
               onConflict={handleConflict}
               onError={(text) => setNotice({ type: 'error', text })}
@@ -441,12 +450,13 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
 interface RequestCardProps {
   detail: DispatcherRequestOut;
   events: EventOut[];
+  onMerged: (source: number, target: number) => void;
   onDecided: (id: number, text: string) => void;
   onConflict: (message: string) => void;
   onError: (text: string) => void;
 }
 
-function RequestCard({ detail, events, onDecided, onConflict, onError }: RequestCardProps) {
+function RequestCard({ detail, events, onDecided, onMerged, onConflict, onError }: RequestCardProps) {
   const { streetGroups, contractors } = useReference();
 
   const [selectedClass, setSelectedClass] = useState<DefectClass>(detail.defect_class);
@@ -460,10 +470,33 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
 
   const canDecide = detail.status.code === 'on_review' || detail.status.code === 'needs_clarification';
   const canAskClarification = detail.status.code === 'on_review';
-  const remaining = remainingInfo(detail.planned_due_at);
+  const remaining = remainingInfo(detail.planned_due_at, detail.status.code === 'done' ? detail.completed_at : undefined);
 
   // Неактивных подрядчиков в выборе не показываем (кроме уже назначенного)
   const contractorOptions = contractors.filter((c) => c.is_active || c.id === detail.contractor?.id);
+
+  const [mainId, setMainId] = useState(String(detail.duplicate_of_id ?? ''));
+  const merge = async () => {
+    const target = Number(mainId);
+    if (submitting.current) return;
+    if (!Number.isSafeInteger(target) || target <= 0 || target === detail.id) {
+      return setFormError('Укажите номер другой основной заявки.');
+    }
+    if (!window.confirm(`Объединить заявку № ${detail.id} с основной № ${target}?`)) return;
+    setFormError(null);
+    submitting.current = true;
+    setIsSubmitting(true);
+    try {
+      await api.mergeRequest(detail.id, target, detail.version);
+      onMerged(detail.id, target);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) onConflict(err.message);
+      else onError(errorText(err));
+    } finally {
+      submitting.current = false;
+      setIsSubmitting(false);
+    }
+  };
 
   const handleDecision = async (to: Decision) => {
     if (!canDecide || submitting.current) return;
@@ -531,7 +564,19 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
           <p className="text-xs text-amber-800">Решение по этой заявке уже принято — доступен только просмотр.</p>
         )}
         {detail.duplicate_of_id != null && (
-          <p className="text-xs text-amber-800">Возможный дубликат заявки № {detail.duplicate_of_id}.</p>
+          <div className="space-y-2 text-sm">
+            <p className="text-amber-800">Возможный дубликат заявки № {detail.duplicate_of_id}.</p>
+            {detail.status.code !== 'done' && detail.merged_into_id == null && (
+              <div className="flex flex-wrap items-end gap-2">
+                <label>Номер основной заявки
+                  <input type="number" min="1" step="1" value={mainId} onChange={(e) => setMainId(e.target.value)}
+                    className="block rounded border px-2 py-1" disabled={isSubmitting} />
+                </label>
+                <button type="button" disabled={isSubmitting || !mainId} onClick={merge}
+                  className="rounded bg-red-700 px-3 py-1 text-white disabled:opacity-50">Объединить</button>
+              </div>
+            )}
+          </div>
         )}
       </div>
 

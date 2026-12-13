@@ -45,23 +45,6 @@ export default function ContractorPage({ onLogout }: { onLogout?: () => void }) 
   const [listState, setListState] = useState<{ tick: number; error?: string } | null>(null);
   const isLoading = listState?.tick !== reloadTick;
 
-  // Название организации под заголовком (если справочник доступен этой роли)
-  const [orgName, setOrgName] = useState<string | null>(null);
-  const contractorId = me?.contractor_id ?? null;
-  useEffect(() => {
-    if (contractorId == null) return;
-    let cancelled = false;
-    api
-      .getContractors()
-      .then((list) => !cancelled && setOrgName(list.find((c) => c.id === contractorId)?.name ?? null))
-      .catch(() => {
-        /* без названия организации — не критично */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [contractorId]);
-
   // Наряды подрядчика (чужих бэкенд не отдаёт)
   useEffect(() => {
     let cancelled = false;
@@ -363,12 +346,12 @@ export default function ContractorPage({ onLogout }: { onLogout?: () => void }) 
           <div className="flex items-center justify-between pb-1">
             <div className="flex flex-col gap-0.5">
               <h1 className="page-title">Мои заявки</h1>
-              {orgName && <p className="page-subtitle">{orgName}</p>}
+              {me?.contractor_id != null && <p className="page-subtitle">Подрядная организация № {me.contractor_id}</p>}
             </div>
             {isLoading && <Spinner className="h-4 w-4 animate-spin text-red-700" />}
           </div>
 
-          {(notice || listState?.error) && (
+          {notice && (
             <div
               role="status"
               className={`rounded-xl border px-4 py-2.5 text-xs ${
@@ -377,7 +360,14 @@ export default function ContractorPage({ onLogout }: { onLogout?: () => void }) 
                   : 'border-red-200 bg-red-50 text-red-800'
               }`}
             >
-              {notice?.text ?? `Не удалось загрузить наряды: ${listState?.error}`}
+              {notice.text}
+            </div>
+          )}
+
+          {!isLoading && listState?.error && (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-red-800">
+              Не удалось загрузить наряды: {listState.error}
+              <button type="button" className="ml-3 underline" onClick={() => setReloadTick((t) => t + 1)}>Повторить</button>
             </div>
           )}
 
@@ -482,7 +472,7 @@ export default function ContractorPage({ onLogout }: { onLogout?: () => void }) 
               );
             })}
 
-            {!isLoading && filteredTasks.length === 0 && (
+            {!isLoading && !listState?.error && filteredTasks.length === 0 && (
               <div className="py-12 text-center text-xs font-light text-neutral-500">Нарядов нет</div>
             )}
 

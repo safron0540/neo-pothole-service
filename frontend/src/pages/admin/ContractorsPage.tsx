@@ -30,7 +30,7 @@ function parseZone(raw: string): { zone: GeoMultiPolygon | null } | { error: str
 }
 
 export default function ContractorsPage() {
-  const { contractors, districts, error: referenceError, reload } = useReference();
+  const { contractors, districts, isLoading: loadingReference, error: referenceError, reload } = useReference();
 
   const [period, setPeriod] = useState(() => new Intl.DateTimeFormat('sv-SE', { timeZone: TOMSK_TZ, year: 'numeric', month: '2-digit' }).format(new Date()));
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -203,7 +203,8 @@ export default function ContractorsPage() {
                 </div>
               );
             })}
-            {contractors.length === 0 && (
+            {loadingReference && <p role="status">Загрузка подрядчиков…</p>}
+            {!loadingReference && !referenceError && contractors.length === 0 && (
               <div className="rounded-xl bg-white p-6 text-center text-xs text-neutral-600 shadow-[0_1px_1px_rgba(0,0,0,0.05)]">Подрядчиков пока нет</div>
             )}
           </div>

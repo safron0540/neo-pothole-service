@@ -151,6 +151,7 @@ export default function PlannedRepairPage() {
   const [detail, setDetail] = useState<PlannedRepairDetail | null>(null);
   const select = (item: PlannedProposal) => {
     setSelectedItem(item);
+    setContractor('');
     setDetail(null);
     setNotice(null);
     api
@@ -170,7 +171,7 @@ export default function PlannedRepairPage() {
     setIsDeciding(true);
     setNotice(null);
     api
-      .decidePlannedRepair(Number(item.id), decision, contractor ? `Подрядчик: ${contractor}` : undefined)
+      .decidePlannedRepair(Number(item.id), decision, decision === 'plan' && contractor ? `Предложенный подрядчик: ${contractor}` : undefined)
       .then(() => {
         setProposals((list) => list.filter((p) => p.id !== item.id));
         setSelectedItem(null);
@@ -368,13 +369,13 @@ export default function PlannedRepairPage() {
                     </div>
 
                     <SelectBox
-                      ariaLabel="Назначить подрядчика"
+                      ariaLabel="Предложить подрядчика"
                       className="h-[48px] w-[246px] shrink-0"
                       fieldClassName={`bg-neutral-100 ${borderLav} pl-[13px] pr-[13px] py-0 text-sm font-bold text-black`}
                       value={contractor}
                       onChange={setContractor}
                     >
-                      <option value="">Назначить подрядчика</option>
+                      <option value="">Предложить подрядчика</option>
                       {contractors
                         .filter((c) => c.is_active)
                         .map((c) => (
@@ -383,6 +384,7 @@ export default function PlannedRepairPage() {
                           </option>
                         ))}
                     </SelectBox>
+                    <p className="text-xs text-neutral-600">Организация сохраняется в комментарии к плану. Наряд подрядчику не создаётся.</p>
                   </div>
 
                   <div className={`overflow-hidden rounded-xl border bg-neutral-100 ${borderLav}`}>
