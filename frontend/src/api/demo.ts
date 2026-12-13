@@ -427,6 +427,24 @@ export function createDemoApi(): RealApi {
       return paginate(list.map(toSummary), q.limit, q.offset);
     },
 
+    getContractorRatings: async (range) => {
+      await sleep();
+      return contractors.map(({ id, name }) => {
+        const items = requests.filter((r) => matches(r, { ...range, contractor_id: id }));
+        const done = items.filter((r) => r.status === 'done' && r.completed_at !== null);
+        const withDue = done.filter((r) => dueAt(r) !== null);
+        const onTime = withDue.filter((r) => r.completed_at! <= dueAt(r)!).length;
+        const hours = done.reduce((sum, r) => sum + (Date.parse(r.completed_at!) - Date.parse(r.detected_at)) / HOUR, 0);
+        return {
+          contractor: { id, name }, done: done.length, done_on_time: onTime,
+          in_progress: items.filter((r) => r.status === 'in_progress').length,
+          overdue_now: items.filter((r) => (r.status === 'in_progress' || r.status === 'accepted') && isOverdue(r)).length,
+          avg_hours: done.length ? hours / done.length : null,
+          on_time_share: withDue.length ? onTime / withDue.length : null,
+        };
+      });
+    },
+
     getDistrictReport: async (params) => {
       await sleep();
       const groups = new Map<number | null, DistrictReportRow & { hours: number }>();

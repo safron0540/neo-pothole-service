@@ -21,6 +21,7 @@ import type {
   EventOut,
   NoteOut,
   RequestsQuery,
+  ContractorRating,
   ReportQuery,
   DistrictCountRow,
   DistrictReportRow,
@@ -39,7 +40,7 @@ import type {
 
 import { ApiError, AUTH_EXPIRED_EVENT, KEYS, session } from './core';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:4010/api/v1';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 async function toApiError(response: Response): Promise<ApiError> {
   const body = (await response.json().catch(() => ({}))) as { code?: string; message?: string; details?: unknown };
@@ -200,6 +201,9 @@ export const realApi = {
     formData.append('image', image);
     return request<ContractorRequestOut>(`/contractor/requests/${id}/complete`, { method: 'POST', body: formData });
   },
+
+  getContractorRatings: (range: Pick<ReportQuery, 'detected_from' | 'detected_to'>) =>
+    request<ContractorRating[]>(`/contractors/rating${qs(range)}`),
 
   getDistrictReport: async (params: ReportQuery): Promise<DistrictReportRow[]> => {
     const query = qs({ ...params, group_by: 'district' });

@@ -436,7 +436,9 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
   ];
 
   const pit = panel?.point;
-  const pitDue = panel?.detail?.planned_due_at ?? pit?.planned_due_at ?? null;
+  const pitDue = panel?.detail ? panel.detail.planned_due_at : pit?.planned_due_at;
+  const isDone = (panel?.detail?.status.code ?? pit?.status) === 'done';
+  const deadline = remainingInfo(pitDue, isDone ? panel?.detail?.completed_at ?? null : undefined);
 
   const toggleClass = (active: boolean) =>
     `px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer text-xs font-bold ${
@@ -706,10 +708,10 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
                     {pitDue && (
                       <span
                         className={`text-xs font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                          pit.is_overdue || remainingInfo(pitDue).urgent ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
+                          deadline.overdue || deadline.urgent ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
                         }`}
                       >
-                        {remainingInfo(pitDue).label}
+                        {deadline.label}
                       </span>
                     )}
                   </div>
