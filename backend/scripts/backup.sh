@@ -1,27 +1,49 @@
 #!/usr/bin/env sh
 # Резервная копия базы и фото: запускать на сервере из корня репозитория (cron, раз в сутки).
 #   ./backend/scripts/backup.sh [папка]        по умолчанию ./backups (в Git не идёт)
-# Хранится KEEP_DAYS последних дней (по умолчанию 7): на сервере мало места.
+# Хранятся два последних полных комплекта backup-*/: db.dump и photos.tar.gz.
 #
 # Восстановление на чистой машине:
 #   docker compose up -d db
-#   docker compose exec -T db pg_restore -U app -d potholes --clean --if-exists --no-owner < backups/db-ДАТА.dump
-#   docker compose run --rm -T -v "$PWD/backups:/backups" backend tar -xzf /backups/photos-ДАТА.tar.gz -C /data/photos
+#   COPY=backups/backup-ДАТА
+#   docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' < "$COPY/db.dump"
+#   docker compose run --rm -T --no-deps backend tar -xzf - -C /data/photos < "$COPY/photos.tar.gz"
 #   docker compose up -d
 set -eu
+export LC_ALL=C
 
 DIR="${1:-./backups}"
-KEEP_DAYS="${KEEP_DAYS:-7}"
-STAMP="$(date -u +%Y%m%d-%H%M)"
-DB_USER="${POSTGRES_USER:-app}"
-DB_NAME="${POSTGRES_DB:-potholes}"
-
+STAMP="$(date -u +%Y%m%d-%H%M%S%N)"
 mkdir -p "$DIR"
-# Сжатый формат pg_dump: восстанавливается pg_restore, в том числе по одной таблице
-docker compose exec -T db pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc > "$DIR/db-$STAMP.dump"
-# Фото из тома photos; контейнер backend видит его как /data/photos
-docker compose exec -T backend tar -czf - -C /data/photos . > "$DIR/photos-$STAMP.tar.gz"
+umask 077
+exec 9>"$DIR/.backup.lock"
+flock -n 9 || { echo "Резервное копирование уже выполняется" >&2; exit 1; }
 
-find "$DIR" -name 'db-*.dump' -mtime +"$KEEP_DAYS" -delete
-find "$DIR" -name 'photos-*.tar.gz' -mtime +"$KEEP_DAYS" -delete
-echo "Копия: $DIR/db-$STAMP.dump, $DIR/photos-$STAMP.tar.gz"
+TMP="$(mktemp -d "$DIR/.backup-$STAMP.XXXXXX")"
+trap 'rm -rf -- "$TMP"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# Имя базы и роль берём из окружения запущенного контейнера, а не cron.
+docker compose exec -T db sh -eu -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$TMP/db.dump"
+docker compose exec -T backend sh -eu -c 'tar -czf - -C "${PHOTOS_DIR:-/data/photos}" .' > "$TMP/photos.tar.gz"
+docker compose exec -T db pg_restore --list < "$TMP/db.dump" > /dev/null
+tar -tzf "$TMP/photos.tar.gz" > /dev/null
+
+# Пара появляется в хранилище только после успешной записи обоих файлов.
+NAME="${TMP##*/}"
+FINAL="$DIR/${NAME#.}"
+mv -- "$TMP" "$FINAL"
+trap - EXIT
+
+set --
+for copy in "$DIR"/backup-[0-9][0-9][0-9][0-9]*; do
+    if [ ! -L "$copy" ] && [ -d "$copy" ] && [ -s "$copy/db.dump" ] && [ -s "$copy/photos.tar.gz" ]; then
+        set -- "$@" "$copy"
+    fi
+done
+while [ "$#" -gt 2 ]; do
+    rm -- "$1/db.dump" "$1/photos.tar.gz"
+    rmdir -- "$1"
+    shift
+done
+echo "Копия: $FINAL"

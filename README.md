@@ -41,7 +41,7 @@ docker compose --profile monitoring up -d    # Prometheus :9090 и Grafana :3000
 0 19 * * *  cd /workspace && ./backend/scripts/backup.sh >> backups/backup.log 2>&1
 ```
 
-`cleanup` удаляет фото без заявки старше суток (проверили фото, но заявку не подали) и истёкшие refresh-токены. `backup.sh` кладёт в `backups/` дамп базы и архив фото, хранит 7 дней (`KEEP_DAYS`). Как восстановить на чистой машине — в начале [`backend/scripts/backup.sh`](backend/scripts/backup.sh). Папка `backups/` в Git не идёт.
+`cleanup` удаляет фото без заявки старше суток (проверили фото, но заявку не подали) и истёкшие refresh-токены. `backup.sh` сохраняет два последних полных комплекта в `backups/backup-*`: дамп базы `db.dump` и архив `photos.tar.gz`. Как восстановить на чистой машине — в начале [`backend/scripts/backup.sh`](backend/scripts/backup.sh). Папка `backups/` в Git не идёт.
 
 ### База и демо-данные
 
