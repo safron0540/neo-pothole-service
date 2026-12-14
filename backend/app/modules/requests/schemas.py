@@ -47,6 +47,7 @@ class RequestSummary(BaseModel):
     status: StatusOut
     defect_class: DefectClass
     address: str | None
+    location: Point
     detected_at: UtcDateTime
     planned_due_at: UtcDateTime | None
     is_overdue: bool

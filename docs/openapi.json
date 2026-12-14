@@ -6863,6 +6863,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -6881,9 +6884,6 @@
           "is_overdue": {
             "type": "boolean",
             "title": "Is Overdue"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           },
           "citizen_comment": {
             "anyOf": [
@@ -6927,10 +6927,10 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
-          "location",
           "citizen_comment",
           "photo_before_url",
           "photo_after_url",
@@ -7089,6 +7089,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -7107,9 +7110,6 @@
           "is_overdue": {
             "type": "boolean",
             "title": "Is Overdue"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           },
           "house_number": {
             "anyOf": [
@@ -7178,10 +7178,10 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
-          "location",
           "house_number",
           "street_group",
           "photo_before_url",
@@ -7424,6 +7424,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -7509,9 +7512,6 @@
             "type": "integer",
             "title": "Version",
             "description": "передаётся в действиях диспетчера; при конфликте 409"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           },
           "accuracy_m": {
             "anyOf": [
@@ -7677,6 +7677,7 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
@@ -7688,7 +7689,6 @@
           "needs_group",
           "needs_contractor",
           "version",
-          "location",
           "accuracy_m",
           "house_number",
           "street_id",
@@ -7735,6 +7735,9 @@
               }
             ],
             "title": "Address"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Point"
           },
           "detected_at": {
             "type": "string",
@@ -7829,6 +7832,7 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
@@ -9363,6 +9367,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -9389,6 +9396,7 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue"

@@ -8,11 +8,6 @@ export type StatusCode =
   | 'in_progress'
   | 'done';
 
-export interface TokenPair {
-  access_token: string;
-  refresh_token: string;
-}
-
 export interface RegisterBody {
   email: string;
   password: string;
@@ -21,6 +16,14 @@ export interface RegisterBody {
   phone: string;
   consent_pd: true;
   consent_geo: true;
+}
+
+export interface TokenPair {
+  access_token: string;
+  refresh_token: string;
+  token_type: 'bearer';
+  role: 'citizen' | 'dispatcher' | 'contractor';
+  contractor_id?: number | null;
 }
 
 export interface AnalyzeResult {
@@ -45,4 +48,23 @@ export interface Page<T> {
   total: number;
   limit: number;
   offset: number;
+}
+
+export interface ApiReport {
+  id: number;
+  status: { code: StatusCode; label: string };
+  defect_class: 'big' | 'small';
+  address: string | null;
+  detected_at: string;
+  location: { lat: number; lon: number };
+  citizen_comment?: string | null;
+  photo_before_url?: string | null;
+  photo_after_url?: string | null;
+  history?: {
+    id: number;
+    type: string;
+    actor: string;
+    payload: Record<string, unknown>;
+    created_at: string;
+  }[];
 }

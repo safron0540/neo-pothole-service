@@ -3,7 +3,7 @@ import type { Report } from '../types';
 import { request } from './client';
 import { toReport } from './mappers';
 import { saveTokens } from './tokens';
-import type { AnalyzeResult, CreateRequestBody, Page, RegisterBody, TokenPair } from './types';
+import type { AnalyzeResult, ApiReport, CreateRequestBody, Page, RegisterBody, TokenPair } from './types';
 
 export { ApiError, errorMessage } from './errors';
 export { setSessionExpiredHandler } from './client';
@@ -46,16 +46,16 @@ export function analyzePhoto(uri: string): Promise<AnalyzeResult> {
 
 /** Шаг 2: подача заявки. Повтор с тем же client_request_id вернёт ту же заявку. */
 export async function createRequest(body: CreateRequestBody): Promise<Report> {
-  return toReport(await request<Record<string, unknown>>('/requests', { method: 'POST', body }));
+  return toReport(await request<ApiReport>('/requests', { method: 'POST', body }));
 }
 
 export async function listMyRequests(limit = 20, offset = 0): Promise<Page<Report>> {
-  const page = await request<Page<Record<string, unknown>>>('/me/requests', { query: { limit, offset } });
+  const page = await request<Page<ApiReport>>('/me/requests', { query: { limit, offset } });
   return { ...page, items: page.items.map(toReport) };
 }
 
 export async function getMyRequest(id: number): Promise<Report> {
-  return toReport(await request<Record<string, unknown>>(`/me/requests/${id}`));
+  return toReport(await request<ApiReport>(`/me/requests/${id}`));
 }
 
 /** Все свои заявки (для карты), постранично. */

@@ -16,12 +16,21 @@ function devServerHost(): string | null {
 function resolveApiUrl(): string {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL;
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
-  const host = __DEV__ ? devServerHost() : null;
+  if (!__DEV__) {
+    throw new Error('Set EXPO_PUBLIC_API_URL to the deployed backend before creating a production build.');
+  }
+  const host = devServerHost();
   return `http://${host ?? '10.0.2.2'}:${API_PORT}${API_PATH}`;
 }
 
 export const API_URL = resolveApiUrl();
 export const TILE_URL = `${API_URL.replace(/\/api\/v1\/?$/, '')}/tiles/{z}/{x}/{y}.png`;
+
+export function absoluteApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const origin = API_URL.replace(/\/api\/v1\/?$/, '');
+  return `${origin}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export const REQUEST_TIMEOUT_MS = 15_000;
 // ML на сервере отвечает до 8 с, поэтому для проверки фото таймаут больше.

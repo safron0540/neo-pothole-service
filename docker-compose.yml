@@ -61,7 +61,7 @@ services:
       # Кэш тайлов карты переживает перезапуск nginx
       - tiles:/var/cache/nginx/tiles
     ports:
-      - "${NGINX_PORT:-8080}:80"
+      - "${NGINX_BIND:-127.0.0.1}:${NGINX_PORT:-8080}:80"
 
   # Пока заглушка (ML_STUB_MODE в .env); настоящую модель ведёт ML-разработчик
   ml_service:
