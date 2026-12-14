@@ -53,7 +53,8 @@ services:
       dockerfile: ../infra/nginx/Dockerfile
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       # Фото отдаёт nginx по X-Accel-Redirect после проверки подписи в API
