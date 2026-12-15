@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "mock": "npx @stoplight/prism-cli mock -d ../docs/openapi.json -p 4010",
     "icons:figma": "node scripts/figma-icons.mjs",
     "gen:types": "npx openapi-typescript ../docs/openapi.json -o src/api/schema.d.ts"
   },

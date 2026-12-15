@@ -10,7 +10,9 @@ import type {
   DispatcherRequestOut,
   DispatcherRequestSummary,
   DistrictOut,
-  DistrictReportRow,
+  CompletedPeriod,
+  ReportQuery,
+  StreetCatalogDetail,
   EventOut,
   EventType,
   GeoLineString,
@@ -112,6 +114,7 @@ const passwords = new Map<number, string>(users.map((u) => [u.id, DEMO_PASSWORD]
 
 // ---------------------------------------------------------------- Заявки
 interface Rec {
+  planDue?: string;
   id: number;
   version: number;
   status: StatusCode;
@@ -216,6 +219,7 @@ for (const r of requests) {
 
 const groupOf = (code: StreetGroupCode | null) => streetGroups.find((g) => g.code === code);
 const dueAt = (r: Rec): string | null => {
+  if (r.planDue) return r.planDue;
   const g = groupOf(r.street_group);
   return g ? new Date(Date.parse(r.detected_at) + g.deadline_hours * HOUR).toISOString() : null;
 };
@@ -371,12 +375,73 @@ const DEMO_PLANNED = DEMO_PLANNED_SEED.map(([street, district, group, pits, hour
     pits_count: pits,
     threshold: DEMO_THRESHOLD[group],
     status: 'open' as PlannedRepairStatus,
+    contractor: null as { id: number; name: string } | null,
+    due_at: new Date(Date.now() + ({ А:5, Б:5, В:7, Г:10, Д:14, Е:20 }[group] * 24 - hoursAgo) * 36e5).toISOString(),
+    photo_after_url: null as string | null,
     decided_at: null as string | null,
     decision_comment: null as string | null,
     created_at: new Date(Date.now() - hoursAgo * 36e5).toISOString(),
     updated_at: new Date(Date.now() - hoursAgo * 36e5).toISOString(),
   };
 });
+
+function reportEntries(type: ReportQuery['repair_type'] = 'all'): Rec[] {
+  const ordinary = type === 'planned' ? [] : requests.filter(r => !r.merged_into_id && r.reject_reason !== 'small_pit');
+  if (type === 'regular') return ordinary;
+  const plans = DEMO_PLANNED.filter(p => p.contractor && ['planned', 'done'].includes(p.status));
+  return ordinary.concat(plans.map((p): Rec => ({
+    id: p.id, version: 1, status: p.status === 'planned' ? 'in_progress' : 'done',
+    defect_class: 'small', address: p.street.name, house_number: null, street_group: p.street_group,
+    district_id: p.district.id, contractor_id: p.contractor!.id, planDue: p.due_at,
+    detected_at: p.created_at, lat: p.center.lat, lon: p.center.lon, applicant: person('', '', ''),
+    duplicate_of_id: null, duplicates_count: 0, merged_into_id: null, reject_reason: null,
+    decision_comment: null, completed_at: p.status === 'done' ? p.decided_at : null,
+    photo_after: !!p.photo_after_url,
+  })));
+}
+
+function demoReportGroups(params: ReportQuery) {
+  const groups = new Map<string, { key: { id: number | null; name: string }; items: Rec[] }>();
+  for (const item of reportEntries(params.repair_type).filter((r) => matches(r, params))) {
+    const key = params.group_by === 'contractor' ? refContractor(item.contractor_id)
+      : params.group_by === 'district' ? refDistrict(item.district_id)
+      : { id: null, name: item.street_group ?? 'Не указан' };
+    const ref = key ?? { id: null, name: 'Не указан' };
+    const groupKey = String(ref.id ?? ref.name);
+    const group = groups.get(groupKey) ?? { key: ref, items: [] };
+    group.items.push(item);
+    groups.set(groupKey, group);
+  }
+  return [...groups.values()];
+}
+
+const elapsedHours = (r: Rec) => r.completed_at
+  ? (Date.parse(r.completed_at) - Date.parse(r.detected_at)) / HOUR
+  : null;
+
+const meetsDue = (r: Rec) => {
+  const due = dueAt(r);
+  return due && r.completed_at ? r.completed_at <= due : null;
+};
+
+const completedIn = (r: Rec, period?: CompletedPeriod) =>
+  r.status === 'done' && r.completed_at != null
+  && (!period?.completed_from || r.completed_at >= period.completed_from)
+  && (!period?.completed_to || r.completed_at < period.completed_to);
+
+function demoStreetDetail(street: StreetOut): StreetCatalogDetail {
+  return {
+    id: street.id, name: street.name, has_missing_district: street.district_id == null, district_ids: street.district_id == null ? [] : [street.district_id],
+    street_groups: [street.street_group], part_count: 1, parts: [clone(street)],
+  };
+}
+
+function demoContractorRequests() {
+  const id = currentUser().contractor_id;
+  return requests.filter((r) =>
+    id != null && r.merged_into_id === null && r.contractor_id === id
+    && ['accepted', 'in_progress', 'done'].includes(r.status));
+}
 
 export function createDemoApi(): RealApi {
   return {
@@ -406,7 +471,10 @@ export function createDemoApi(): RealApi {
     me: async () => {
       await sleep(60);
       const u = currentUser();
-      return { id: u.id, login: u.login, first_name: u.first_name, last_name: u.last_name, role: u.role, contractor_id: u.contractor_id };
+      return {
+        id: u.id, login: u.login, first_name: u.first_name, last_name: u.last_name, role: u.role,
+        contractor_id: u.contractor_id, contractor_name: refContractor(u.contractor_id)?.name ?? null,
+      };
     },
 
     // ---- Заявки (диспетчер) ----
@@ -415,58 +483,89 @@ export function createDemoApi(): RealApi {
       const q = params ?? {};
       const list = requests.filter((r) => matches(r, q));
       list.sort((a, b) => {
-        if (q.sort === 'detected_at') return b.detected_at.localeCompare(a.detected_at);
+        const newest = b.detected_at.localeCompare(a.detected_at) || b.id - a.id;
+        if (q.sort === 'detected_at') return newest;
+        if (q.sort === 'oldest') return -newest;
+        if (q.sort === 'defect_class') return a.defect_class.localeCompare(b.defect_class) || newest;
+        if (q.sort === 'street_group') return (a.street_group ?? 'Я').localeCompare(b.street_group ?? 'Я', 'ru') || newest;
+        if (q.sort === 'contractor') return (refContractor(a.contractor_id)?.name ?? 'яя').localeCompare(refContractor(b.contractor_id)?.name ?? 'яя', 'ru') || newest;
         if (a.defect_class !== b.defect_class) return a.defect_class === 'big' ? -1 : 1;
+        if (a.duplicates_count !== b.duplicates_count) return b.duplicates_count - a.duplicates_count;
         const ga = a.street_group ? GROUP_ORDER[a.street_group] : 99;
         const gb = b.street_group ? GROUP_ORDER[b.street_group] : 99;
         if (ga !== gb) return ga - gb;
+        if (a.detected_at !== b.detected_at) return a.detected_at.localeCompare(b.detected_at);
         const da = dueAt(a) ?? '9';
         const db = dueAt(b) ?? '9';
-        return da !== db ? da.localeCompare(db) : a.detected_at.localeCompare(b.detected_at);
+        return da !== db ? da.localeCompare(db) : a.id - b.id;
       });
       return paginate(list.map(toSummary), q.limit, q.offset);
     },
 
-    getContractorRatings: async (range) => {
+    getCountReport: async (params) => {
       await sleep();
-      return contractors.map(({ id, name }) => {
-        const items = requests.filter((r) => matches(r, { ...range, contractor_id: id }));
-        const done = items.filter((r) => r.status === 'done' && r.completed_at !== null);
-        const withDue = done.filter((r) => dueAt(r) !== null);
-        const onTime = withDue.filter((r) => r.completed_at! <= dueAt(r)!).length;
-        const hours = done.reduce((sum, r) => sum + (Date.parse(r.completed_at!) - Date.parse(r.detected_at)) / HOUR, 0);
-        return {
-          contractor: { id, name }, done: done.length, done_on_time: onTime,
-          in_progress: items.filter((r) => r.status === 'in_progress').length,
-          overdue_now: items.filter((r) => (r.status === 'in_progress' || r.status === 'accepted') && isOverdue(r)).length,
-          avg_hours: done.length ? hours / done.length : null,
-          on_time_share: withDue.length ? onTime / withDue.length : null,
-        };
-      });
+      const rows = demoReportGroups(params).map(({ key, items }) => ({
+        key, total: items.length,
+        planned: items.filter(r => r.planDue).length,
+        done_with_due: items.filter(r => completedIn(r) && dueAt(r)).length,
+        contractor_names: [...new Set(items.map(item => refContractor(item.contractor_id)?.name ?? 'Без подрядчика'))].sort(),
+        by_status: Object.fromEntries(Object.keys(STATUS_LABEL).map(code =>
+          [code, items.filter(item => item.status === code).length])) as Record<StatusCode, number>,
+        done: items.filter((r) => completedIn(r)).length,
+        done_on_time: items.filter((r) => completedIn(r) && meetsDue(r)).length,
+        overdue: items.filter(isOverdue).length,
+      }));
+      return { rows, citizen_requests: requests.filter(r => matches(r, params)).length, total: rows.reduce((sum, row) => sum + row.total, 0), generated_at: new Date().toISOString() };
     },
 
-    getDistrictReport: async (params) => {
+    getAvgTimeReport: async (params) => {
       await sleep();
-      const groups = new Map<number | null, DistrictReportRow & { hours: number }>();
-      for (const r of requests.filter((item) => matches(item, params))) {
-        const row = groups.get(r.district_id) ?? {
-          key: refDistrict(r.district_id) ?? { id: null, name: 'Не указан' },
-          total: 0, done: 0, done_on_time: 0, overdue: 0, avg_hours: null, hours: 0,
+      const rows = demoReportGroups(params).flatMap(({ key, items }) => {
+        const done = items.filter((r) => completedIn(r));
+        if (!done.length) return [];
+        const hours = done.map((r) => elapsedHours(r) ?? 0);
+        const withDue = done.filter((r) => meetsDue(r) != null);
+        return [{
+          key, done: done.length, total_hours: hours.reduce((sum,h) => sum + h, 0),
+          avg_hours: Math.round(hours.reduce((sum, h) => sum + h, 0) / hours.length * 10) / 10,
+          min_hours: Math.min(...hours), max_hours: Math.max(...hours),
+          on_time_share: withDue.length ? withDue.filter(meetsDue).length / withDue.length : null,
+        }];
+      });
+      return { rows };
+    },
+
+    getContractorRating: async (period) => {
+      await sleep();
+      const entries = reportEntries(period?.repair_type);
+      const rows = contractors.map((c) => {
+        const own = entries.filter((r) => r.contractor_id === c.id && r.merged_into_id === null);
+        const done = own.filter((r) => completedIn(r, period));
+        const onTime = done.filter(meetsDue).length;
+        const late = done.filter((r) => meetsDue(r) === false).length;
+        return {
+          place: 0, contractor: { id: c.id, name: c.name }, is_active: c.is_active,
+          done: done.length, done_on_time: onTime, done_late: late,
+          on_time_share: onTime + late ? onTime / (onTime + late) : null,
+          in_progress: own.filter((r) => r.status === 'in_progress').length,
+          overdue_now: own.filter(isOverdue).length,
+          avg_hours: done.length ? done.reduce((sum, r) => sum + (elapsedHours(r) ?? 0), 0) / done.length : null,
+          avg_work_hours: null,
         };
-        row.total++;
-        const due = dueAt(r);
-        if (r.status === 'done' && r.completed_at) {
-          row.done++;
-          row.hours += (Date.parse(r.completed_at) - Date.parse(r.detected_at)) / HOUR;
-          if (due && r.completed_at <= due) row.done_on_time++;
-        }
-        if ((r.status === 'accepted' || r.status === 'in_progress') && isOverdue(r)) row.overdue++;
-        groups.set(r.district_id, row);
-      }
-      return Array.from(groups.values(), ({ hours, ...row }) => ({
-        ...row, avg_hours: row.done ? Math.round(hours / row.done * 10) / 10 : null,
-      })).sort((a, b) => Number(a.key.id === null) - Number(b.key.id === null)
-        || b.total - a.total || a.key.name.localeCompare(b.key.name, 'ru'));
+      });
+      rows.sort((a, b) => (b.on_time_share ?? -1) - (a.on_time_share ?? -1) || b.done - a.done);
+      return rows.map((row, i) => ({ ...row, place: i + 1 }));
+    },
+
+    getContractorHistory: async (id, params) => {
+      await sleep();
+      const rows = reportEntries(params.repair_type)
+        .filter((r) => r.contractor_id === id && r.merged_into_id === null && completedIn(r, params))
+        .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? '') || b.id - a.id)
+        .map((r) => ({
+          ...toSummary(r), repair_type: r.planDue ? 'planned' as const : 'regular' as const, completed_at: r.completed_at, on_time: meetsDue(r), hours: elapsedHours(r),
+        }));
+      return paginate(rows, params.limit, params.offset);
     },
 
     getRequestById: async (id) => {
@@ -516,16 +615,24 @@ export function createDemoApi(): RealApi {
       if (!ALLOWED_FROM.includes(r.status) || !DECISIONS.includes(body.to)) {
         throw conflict(`Переход «${STATUS_LABEL[r.status]}» → «${STATUS_LABEL[body.to]}» не разрешён.`);
       }
-      if (body.to === 'accepted' && r.street_group === null) throw conflict('Нельзя принять заявку без группы улицы.');
+      const group = body.street_group ?? r.street_group;
+      const contractorId = body.contractor_id ?? r.contractor_id;
+      if (body.to === 'accepted' && group === null) throw conflict('Нельзя принять заявку без группы улицы.');
+      if (body.contractor_id != null && (body.to !== 'accepted' || !contractors.some((c) => c.id === body.contractor_id && c.is_active))) {
+        throw invalid('Выберите активного подрядчика при принятии заявки.');
+      }
       if (body.to === 'rejected' && (!body.reject_reason || !body.comment?.trim())) {
         throw invalid('Для отклонения укажите причину и комментарий.');
       }
       const next = update(id, body.version, {
-        status: body.to,
+        status: body.to === 'accepted' && contractorId != null ? 'in_progress' : body.to,
+        street_group: group,
+        defect_class: body.defect_class ?? r.defect_class,
+        contractor_id: contractorId,
         reject_reason: body.to === 'rejected' ? body.reject_reason ?? null : null,
         decision_comment: body.comment?.trim() || null,
       });
-      pushEvent(id, 'status_changed', actorName(currentUser()), { from: r.status, to: body.to });
+      pushEvent(id, 'status_changed', actorName(currentUser()), { from: r.status, to: next.status });
       return toOut(next);
     },
 
@@ -564,16 +671,26 @@ export function createDemoApi(): RealApi {
     // ---- Подрядчик ----
     getContractorRequests: async (params) => {
       await sleep();
-      const me = currentUser();
-      const list = requests
-        .filter((r) => r.merged_into_id === null && r.contractor_id === me.contractor_id && r.status !== 'on_review' && r.status !== 'rejected' && r.status !== 'needs_clarification')
-        .filter((r) => !params?.overdue || isOverdue(r))
-        .sort((a, b) => a.detected_at.localeCompare(b.detected_at))
+      const list = demoContractorRequests()
+        .filter((r) => !params?.status || r.status === params.status)
+        .filter((r) => params?.overdue == null || params.overdue === isOverdue(r))
+        .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done')
+          || (dueAt(a) ?? '9').localeCompare(dueAt(b) ?? '9') || a.id - b.id)
         .map<RequestSummary>((r) => {
           const { id, status: st, defect_class, address, detected_at, planned_due_at, is_overdue } = toContractorOut(r);
           return { id, status: st, defect_class, address, detected_at, planned_due_at, is_overdue };
         });
       return paginate(list, params?.limit, params?.offset);
+    },
+
+    getContractorRequestCounts: async () => {
+      const own = demoContractorRequests();
+      return {
+        total: own.length,
+        in_progress: own.filter((r) => r.status === 'in_progress').length,
+        done: own.filter((r) => r.status === 'done').length,
+        overdue: own.filter(isOverdue).length,
+      };
     },
 
     getContractorRequestById: async (id) => {
@@ -598,7 +715,7 @@ export function createDemoApi(): RealApi {
     getPlannedRepairs: async (params) => {
       await sleep();
       const items = DEMO_PLANNED.filter(
-        (p) => (!params?.status || p.status === params.status) && (!params?.street_group || p.street_group === params.street_group)
+        (p) => (!params?.status || p.status === params.status) && (!params?.street_group || p.street_group != null && params.street_group.includes(p.street_group))
       );
       const offset = params?.offset ?? 0;
       const limit = params?.limit ?? 50;
@@ -618,19 +735,49 @@ export function createDemoApi(): RealApi {
         planned_due_at: null,
         is_overdue: false,
       }));
-      return { ...found, requests: requestsOf };
+      const { lat, lon } = found.center;
+      const inRing = (ring: unknown[][]) => {
+        let inside = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const [x, y] = ring[i].map(Number);
+          const [u, v] = ring[j].map(Number);
+          if ((y > lat) !== (v > lat) && lon < (u - x) * (lat - y) / (v - y) + x) inside = !inside;
+        }
+        return inside;
+      };
+      const match = found.status === 'open' && contractors.find(c => c.is_active &&
+        c.zone?.coordinates.some(([outer, ...holes]) => outer && inRing(outer) && !holes.some(inRing)));
+      return { ...found, suggested_contractor_id: match ? match.id : null, requests: requestsOf };
     },
 
-    decidePlannedRepair: async (id, decision, comment) => {
+    getContractorPlans: async ({ limit, offset }) => {
+      const org = currentUser().contractor_id;
+      return paginate(clone(DEMO_PLANNED.filter(p => p.contractor?.id === org)), limit, offset);
+    },
+    completePlan: async (id, file) => {
+      const plan = DEMO_PLANNED.find(p => p.id === id && p.contractor?.id === currentUser().contractor_id);
+      if (!plan || plan.status !== 'planned') throw notFound();
+      plan.status = 'done';
+      plan.decided_at = new Date().toISOString();
+      plan.photo_after_url = URL.createObjectURL(file);
+    },
+    decidePlannedRepair: async (id, decision, comment, contractorId) => {
       await sleep();
       const found = DEMO_PLANNED.find((p) => p.id === id);
       if (!found) throw new ApiError('Предложение не найдено', 404, 'not_found');
       const allowed = decision === 'done' ? found.status === 'planned' : found.status === 'open';
       if (!allowed) throw new ApiError('Предложение уже в другом состоянии: обновите страницу', 409, 'invalid_transition');
+      if (decision === 'plan' && !contractorId) throw invalid('Выберите подрядчика');
+      if (contractorId != null) {
+        const contractor = contractors.find((c) => c.id === contractorId && c.is_active);
+        if (!contractor || decision !== 'plan') throw invalid('Выберите активного подрядчика.');
+        Object.assign(found, { contractor: { id: contractor.id, name: contractor.name } });
+      }
+
       found.status = decision === 'plan' ? 'planned' : decision === 'spot' ? 'declined' : 'done';
       found.decided_at = new Date().toISOString();
-      found.decision_comment = comment ?? null;
-      return { ...found, requests: [] };
+      found.decision_comment = comment ?? found.decision_comment;
+      return { ...found, suggested_contractor_id: null, requests: [] };
     },
 
     // ---- Карта ----
@@ -699,6 +846,39 @@ export function createDemoApi(): RealApi {
       return { code, deadline_hours, max_pits };
     },
 
+    getStreetCatalog: async (params) => {
+      const list = streets
+        .filter((s) => !params.street_group || s.street_group === params.street_group)
+        .filter((s) => !params.missing_district || s.district_id == null)
+        .filter((s) => Boolean(params.unnamed) === (s.name === 'Внутриквартальный проезд'))
+        .filter((s) => !params.q || s.name.toLowerCase().includes(params.q.toLowerCase()))
+        .filter((s) => params.district_id === undefined || params.district_id === s.district_id)
+        .sort((a, b) => Number(/^\d/.test(a.name)) - Number(/^\d/.test(b.name)) || a.name.localeCompare(b.name, 'ru'))
+        .map(({ id, name, district_id, street_group }) => ({
+          id, name, has_missing_district: district_id == null, district_ids: district_id == null ? [] : [district_id], street_groups: [street_group], part_count: 1,
+        }));
+      return paginate(list, params.limit, params.offset);
+    },
+
+    getStreetCatalogDetail: async (id) => {
+      const street = streets.find((s) => s.id === id);
+      if (!street) throw notFound();
+      return demoStreetDetail(street);
+    },
+
+    updateStreetCatalog: async (id, body) => {
+      const street = streets.find((s) => s.id === id);
+      if (!street) throw notFound();
+      const next = {
+        ...street,
+        name: body.name ?? street.name,
+        district_id: body.district_id ?? street.district_id,
+        street_group: body.street_group === undefined ? street.street_group : body.street_group,
+      };
+      streets = streets.map((s) => s.id === id ? next : s);
+      return demoStreetDetail(next);
+    },
+
     getStreets: async (params) => {
       await sleep(100);
       const q = params?.q?.toLowerCase();
@@ -735,6 +915,19 @@ export function createDemoApi(): RealApi {
     deleteStreet: async (id) => {
       await sleep(80);
       streets = streets.filter((s) => s.id !== id);
+    },
+
+    updateContractorDistricts: async (assignments) => {
+      const byContractor = new Map(assignments.map((item) => [item.contractor_id, item.district_ids]));
+      const districtsInUse = contractors.filter((c) => c.is_active)
+        .flatMap((c) => byContractor.get(c.id) ?? c.district_ids ?? []);
+      if (new Set(districtsInUse).size !== districtsInUse.length) {
+        throw conflict('Район уже входит в зону другого подрядчика.');
+      }
+      contractors = contractors.map((c) => ({
+        ...c,
+        district_ids: byContractor.get(c.id) ?? c.district_ids,
+      }));
     },
 
     getContractors: async (params) => {
@@ -800,7 +993,17 @@ export function createDemoApi(): RealApi {
       return clone(u);
     },
 
+    deleteUser: async (id) => {
+      await sleep(100);
+      const target = users.find((u) => u.id === id);
+      if (!target || target.role === 'citizen') throw notFound();
+      if (currentUser().id === id) throw conflict('Нельзя удалить свой аккаунт.');
+      users = users.filter((u) => u.id !== id);
+      passwords.delete(id);
+    },
+
     updateUser: async (id, body) => {
+      if (body.is_active === false && currentUser().id === id) throw conflict('Нельзя отключить свой аккаунт.');
       await sleep(100);
       const cur = users.find((u) => u.id === id);
       if (!cur) throw notFound();

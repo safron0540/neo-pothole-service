@@ -4,35 +4,35 @@
   font-weight: 100;
   font-style: normal;
   font-display: swap;
-  src: local('Circe Thin'), local('Circe-Thin'), url('/fonts/Circe-Thin.woff2') format('woff2');
+  src: url('/fonts/Circe-Thin.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Circe';
   font-weight: 300;
   font-style: normal;
   font-display: swap;
-  src: local('Circe Light'), local('Circe-Light'), url('/fonts/Circe-Light.woff2') format('woff2');
+  src: url('/fonts/Circe-Light.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Circe';
   font-weight: 400;
   font-style: normal;
   font-display: swap;
-  src: local('Circe Regular'), local('Circe-Regular'), url('/fonts/Circe-Regular.woff2') format('woff2');
+  src: url('/fonts/Circe-Regular.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Circe';
   font-weight: 700;
   font-style: normal;
   font-display: swap;
-  src: local('Circe Bold'), local('Circe-Bold'), url('/fonts/Circe-Bold.woff2') format('woff2');
+  src: url('/fonts/Circe-Bold.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Circe';
   font-weight: 800;
   font-style: normal;
   font-display: swap;
-  src: local('Circe Extra Bold'), local('Circe-ExtraBold'), url('/fonts/Circe-ExtraBold.woff2') format('woff2');
+  src: url('/fonts/Circe-ExtraBold.woff2') format('woff2');
 }
 
 @tailwind base;
@@ -44,6 +44,50 @@
    block-title — заголовок блока, карточки и пустого состояния,
    section-label — подписи разделов и шапки таблиц заглавными */
 @layer components {
+  .neo-tabs {
+    @apply flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl border border-neutral-200 bg-white p-1;
+  }
+  .neo-tab, .neo-button {
+    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-sm font-bold leading-tight transition-colors;
+  }
+  .neo-tab {
+    color: var(--color-text-main);
+  }
+  .neo-tab:hover, .neo-button-secondary:hover {
+    background: var(--gray-100);
+  }
+  .neo-tab[aria-selected="true"], .neo-tab[aria-pressed="true"], .neo-button-primary {
+    @apply text-white;
+    background: var(--color-primary);
+  }
+  .neo-button-primary:hover {
+    background: var(--color-primary-hover);
+  }
+  .neo-button-secondary {
+    @apply border border-neutral-200 bg-white text-neutral-800;
+  }
+  .neo-button-icon {
+    @apply min-h-8 min-w-8 px-1.5 py-1;
+  }
+  :is(.neo-tab, .neo-button):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  :is(.neo-tab, .neo-button):disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  .neo-tab-count {
+    @apply rounded-full bg-neutral-100 px-1.5 text-xs text-neutral-700;
+  }
+  .neo-tab:is([aria-selected="true"], [aria-pressed="true"]) .neo-tab-count {
+    @apply bg-white/25 text-white;
+  }
+  .neo-photo {
+    @apply block h-full w-full object-cover object-center;
+  }
+  .page-inset {
+    @apply px-4 md:px-6;
+  }
   .page-title {
     @apply text-2xl font-bold leading-tight text-neutral-800;
   }
@@ -76,6 +120,8 @@
 
 /* Дизайн-токены макета */
 :root {
+  --font-ui: 'Circe', sans-serif;
+
   /* Основные цвета */
   --color-primary: #C42915;
   --color-primary-hover: #A82211;
@@ -104,15 +150,53 @@
 }
 
 /* Страховка: класс Tailwind font-sans не должен подменять Circe, даже при устаревшем tailwind.config.js */
-.font-sans {
-  font-family: 'Circe', sans-serif;
+html, .font-sans, :root .leaflet-container {
+  font-family: var(--font-ui);
+}
+
+button, input, select, textarea, dialog {
+  font-family: inherit;
 }
 /* Типографика макета: Body — Circe Regular 14px */
 body {
   margin: 0;
   background-color: var(--color-bg-base);
   color: var(--color-text-main);
-  font-family: 'Circe', sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   font-weight: 400;
+}
+
+.request-map {
+  container-type: inline-size;
+}
+
+.request-map .map-layers {
+  width: max-content;
+}
+
+@container (width < 1040px) {
+  .request-map .map-count,
+  .request-map .map-legends {
+    bottom: 82px;
+  }
+}
+
+@container (width < 540px) {
+  .request-map .map-count {
+    top: 86px;
+    bottom: auto;
+  }
+
+  .request-map .map-layers button {
+    padding-inline: 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+
+@container (width < 370px) {
+  .request-map .map-legends {
+    bottom: 122px;
+  }
 }
