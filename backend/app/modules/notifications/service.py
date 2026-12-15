@@ -5,7 +5,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -51,6 +51,17 @@ def register_device_token(session: Session, user_id: int, fcm_token: str, platfo
         .on_conflict_do_update(
             index_elements=[DeviceToken.fcm_token],
             set_={"user_id": user_id, "platform": platform, "updated_at": func.now()},
+        )
+    )
+    session.commit()
+
+
+def unregister_device_token(session: Session, user_id: int, fcm_token: str) -> None:
+    """Отвязывает только указанный токен устройства текущего пользователя."""
+    session.execute(
+        delete(DeviceToken).where(
+            DeviceToken.user_id == user_id,
+            DeviceToken.fcm_token == fcm_token,
         )
     )
     session.commit()

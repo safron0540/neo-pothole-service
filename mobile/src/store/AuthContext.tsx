@@ -1,7 +1,10 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { login, logout, register, setSessionExpiredHandler } from '../api';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, AppState, Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { errorMessage, login, logout, register, setSessionExpiredHandler } from '../api';
 import type { RegisterBody } from '../api/types';
 import { clearTokens, getTokens, loadTokens } from '../api/tokens';
+import { registerForPushNotifications, syncDeviceToken, unregisterCurrentDevice } from '../notifications/deviceToken';
 
 interface AuthValue {
   isAuthed: boolean;
@@ -16,6 +19,7 @@ const AuthContext = createContext<AuthValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isAuthed, setAuthed] = useState(false);
   const [isReady, setReady] = useState(false);
+  const pushSyncEnabled = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -35,6 +39,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isAuthed || Platform.OS !== 'android') return;
+
+    pushSyncEnabled.current = true;
+    const showPushError = (error: unknown) => {
+      if (pushSyncEnabled.current) {
+        Alert.alert('Не удалось подключить push-уведомления', errorMessage(error));
+      }
+    };
+    const syncCurrentToken = (requestPermission: boolean) => {
+      registerForPushNotifications(requestPermission).catch(showPushError);
+    };
+
+    const tokenListener = Notifications.addPushTokenListener((token) => {
+      if (pushSyncEnabled.current && token.type === 'android') {
+        syncDeviceToken(token.data).catch(showPushError);
+      }
+    });
+    const appStateListener = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && pushSyncEnabled.current) {
+        syncCurrentToken(false);
+      }
+    });
+
+    syncCurrentToken(true);
+    return () => {
+      pushSyncEnabled.current = false;
+      tokenListener.remove();
+      appStateListener.remove();
+    };
+  }, [isAuthed]);
+
   async function signIn(email: string, password: string) {
     await login(email.trim(), password);
     setAuthed(true);
@@ -46,6 +82,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signOut() {
+    pushSyncEnabled.current = false;
+    try {
+      await unregisterCurrentDevice();
+    } catch (error) {
+      pushSyncEnabled.current = true;
+      throw error;
+    }
+
     const tokens = getTokens();
     try {
       if (tokens) await logout(tokens.refresh);
