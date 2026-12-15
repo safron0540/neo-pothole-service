@@ -26,6 +26,14 @@ Swagger UI стенда: https://pothole.safronspace.ru/api/docs. Карта и�
 
 Чтобы APK из GitHub Actions мог получать push, добавьте секрет репозитория `GOOGLE_SERVICES_JSON_BASE64`, содержащий Base64 от `google-services.json`. В PowerShell строку можно получить командой `[Convert]::ToBase64String([IO.File]::ReadAllBytes("mobile/google-services.json"))`. Если секрета нет, APK соберётся без FCM-конфигурации и принимать push не сможет.
 
+Для тестовой APK через EAS привяжите проект из папки `mobile` командой `npx eas-cli@latest init`, затем в окружении EAS `preview` добавьте `GOOGLE_SERVICES_JSON` как секретную файловую переменную из `google-services.json`. Профиль `push-qa` собирает APK для внутреннего распространения:
+
+```
+npx eas-cli@latest build --platform android --profile push-qa
+```
+
+Для проверки серверного service-account ключа выполните в контейнере backend `python -m scripts.check_fcm --project <FIREBASE_PROJECT_ID> --oauth`. Скрипт проверяет совпадение project ID и получение OAuth access token, не выводя токен. Ключ хранится только на сервере в `secrets/firebase.json`; корневая папка `secrets/` исключена из Git.
+
 ## Что готово
 - Вход, регистрация с проверкой согласий и пароля, карта с цветными маркерами,
   кластерами заявок и выбором заявки из группы, профиль с контактными данными,
