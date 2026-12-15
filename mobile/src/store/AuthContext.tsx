@@ -83,19 +83,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function signOut() {
     pushSyncEnabled.current = false;
+    const warnings: string[] = [];
+
     try {
       await unregisterCurrentDevice();
     } catch (error) {
-      pushSyncEnabled.current = true;
-      throw error;
+      warnings.push(`Не удалось отвязать push-уведомления: ${errorMessage(error)}`);
     }
 
     const tokens = getTokens();
     try {
       if (tokens) await logout(tokens.refresh);
+    } catch (error) {
+      warnings.push(`Не удалось завершить сеанс на сервере: ${errorMessage(error)}`);
     } finally {
       await clearTokens();
       setAuthed(false);
+    }
+
+    if (warnings.length > 0) {
+      Alert.alert('Вы вышли из аккаунта', warnings.join('\n\n'));
     }
   }
 
