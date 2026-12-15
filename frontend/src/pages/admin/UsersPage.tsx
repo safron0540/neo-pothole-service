@@ -1,3 +1,5 @@
+import { PasswordInput } from '../../components/PasswordInput';
+import { PageHeader } from '../../components/PageHeader';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Pagination } from '../../components/Pagination';
 import { api } from '../../api';
@@ -9,7 +11,7 @@ import { Icon } from '../../components/Icon';
 import { Dropdown } from '../../components/Dropdown';
 import { CloseIcon } from '../../components/UiIcons';
 const ROLE_LABEL: Record<AnyRole, string> = { dispatcher: 'Диспетчер', contractor: 'Подрядчик', citizen: 'Гражданин' };
-const PAGE_SIZE = 4;
+const PAGE_SIZE = 10;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Неизвестная ошибка');
 
@@ -33,11 +35,16 @@ export default function UsersPage() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      api.getUsers({ role: 'dispatcher', is_active: true, limit: 200 }),
-      api.getUsers({ role: 'contractor', is_active: true, limit: 200 }),
-    ])
-      .then(([d, c]) => !cancelled && setResult({ tick, users: [...d.items, ...c.items] }))
+    const loadStaff = async () => {
+      const users: UserOut[] = [];
+      while (!cancelled) {
+        const batch = await api.getUsers({ staff_only: true, offset: users.length, limit: 200 });
+        users.push(...batch.items);
+        if (!batch.items.length || users.length >= batch.total) break;
+      }
+      if (!cancelled) setResult({ tick, users });
+    };
+    loadStaff()
       .catch((err: unknown) => !cancelled && setResult({ tick, users: [], error: errorText(err) }));
     return () => {
       cancelled = true;
@@ -45,6 +52,7 @@ export default function UsersPage() {
   }, [tick]);
 
   const filteredUsers = users.filter((u) => roleFilter === 'all' || u.role === roleFilter);
+  const activeDispatchers = users.filter((u) => u.role === 'dispatcher' && u.is_active).length;
   const dispatchersCount = users.filter((u) => u.role === 'dispatcher').length;
   const contractorsCount = users.filter((u) => u.role === 'contractor').length;
   const pagedUsers = filteredUsers.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -52,34 +60,68 @@ export default function UsersPage() {
   // ---- Создание ----
   const [isModalOpen, setIsModalOpen] = useState(false);
   const emptyForm = { lastName: '', firstName: '', login: '', password: '', role: 'dispatcher' as Role, contractorId: '' };
+  const [resetNotice, setResetNotice] = useState('');
+  const [resetMode, setResetMode] = useState(false);
+  const [editing, setEditing] = useState<UserOut | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const openCreate = () => {
+    setResetNotice('');
+    setResetMode(false);
+    setEditing(null);
     setForm(emptyForm);
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const openEdit = (user: UserOut) => {
+    if (user.role === 'citizen') return;
+    setResetNotice('');
+    setResetMode(false);
+    setEditing(user);
+    setForm({
+      lastName: user.last_name, firstName: user.first_name, login: user.login, password: '',
+      role: user.role, contractorId: user.contractor_id == null ? '' : String(user.contractor_id),
+    });
     setFormError(null);
     setIsModalOpen(true);
   };
 
   const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault();
+    if (editing && resetMode) {
+      if (!form.password) return setFormError('Введите новый пароль.');
+      if (!window.confirm('Сбросить пароль и завершить все сеансы сотрудника ' + editing.login + '?')) return;
+      setSaving(true);
+      try {
+        await api.resetUserPassword(editing.id, form.password);
+        setResetNotice("Пароль для " + editing.login + " изменён. Старые сеансы завершены.");
+        setForm(emptyForm);
+        setIsModalOpen(false);
+      } catch (err) { setFormError(errorText(err)); }
+      finally { setSaving(false); }
+      return;
+    }
     if (!form.lastName.trim() || !form.firstName.trim() || !form.login.trim()) {
       return setFormError('Заполните фамилию, имя и логин.');
     }
-    if (!form.password) return setFormError('Введите пароль.'); // требования к паролю проверяет бэкенд
+    if (!editing && !form.password) return setFormError('Введите пароль.'); // требования к паролю проверяет бэкенд
     if (form.role === 'contractor' && !form.contractorId) return setFormError('Для подрядчика выберите организацию.');
 
     setSaving(true);
     try {
-      await api.createUser({
-        login: form.login.trim(),
+      const profile = {
         first_name: form.firstName.trim(),
         last_name: form.lastName.trim(),
-        role: form.role,
-        password: form.password,
-        contractor_id: form.role === 'contractor' ? Number(form.contractorId) : null,
-      });
+        ...(form.role === 'contractor' ? { contractor_id: Number(form.contractorId) } : {}),
+      };
+      if (editing) {
+        await api.updateUser(editing.id, profile);
+      } else {
+        await api.createUser({ ...profile, login: form.login.trim(), role: form.role, password: form.password });
+      }
       setIsModalOpen(false);
       setTick((t) => t + 1);
     } catch (err) {
@@ -89,46 +131,55 @@ export default function UsersPage() {
     }
   };
 
-  // ---- Удаление ----
-  // В контракте API v1 пользователя нельзя удалить физически: «Удалить» отключает учётную запись (is_active = false),
-  // и она пропадает из списка.
-  const deleteUser = async (user: UserOut) => {
-    if (!confirm(`Удалить пользователя ${fullName(user)}?`)) return;
+  const removeUser = async (user: UserOut) => {
+    if (!me || me.id === user.id || saving || isLoading) return;
+    if (!window.confirm(
+      `Удалить сотрудника ${fullName(user)} (${user.login})?\n\n` +
+      'Все сеансы завершатся. История заявок сохранится. Восстановить аккаунт через панель будет нельзя, логин останется занят.',
+    )) return;
+    setSaving(true);
+    setPageError(null);
+    setResetNotice('');
+    try {
+      await api.deleteUser(user.id);
+      if (pagedUsers.length === 1 && page > 1) setPage(page - 1);
+      setTick((t) => t + 1);
+      setResetNotice(`Сотрудник ${fullName(user)} удалён.`);
+    } catch (err) {
+      setPageError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleUser = async (user: UserOut) => {
+    if (user.id === me?.id || saving) return;
+    if (user.is_active && !confirm(`Отключить пользователя ${fullName(user)}?`)) return;
+    setSaving(true);
     setPageError(null);
     try {
-      await api.updateUser(user.id, { is_active: false });
+      await api.updateUser(user.id, { is_active: !user.is_active });
       setTick((t) => t + 1);
     } catch (err) {
       setPageError(errorText(err));
+    } finally {
+      setSaving(false);
     }
   };
 
   const inputClass = 'w-full h-10 px-3 bg-neutral-50 border border-neutral-200 rounded-xl outline-none';
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-neutral-100 text-neutral-800 antialiased">
-      <header className="px-4 pt-4 pb-3 flex flex-wrap items-start justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="page-title">Пользователи системы</h1>
-          <p className="page-subtitle">Реестр учетных записей сотрудников и роли доступа</p>
-        </div>
-
-        <button
-          onClick={openCreate}
-          className="px-5 py-2.5 bg-red-700 hover:bg-red-800 text-white text-sm font-bold rounded-2xl shadow-md flex items-center gap-2 cursor-pointer"
-        >
-          <Icon name="user-plus" className="h-[11px] w-[14px]" />
-          <span>+ Добавить сотрудника</span>
-        </button>
-      </header>
-
-      {/* Вкладки в белом блоке на всю ширину, группа вкладок — в серой плашке (макет «Веб/Польз») */}
-      <div className="px-4 pb-4 shrink-0">
-        <div className="flex items-center rounded-xl border border-neutral-200 bg-white p-[13px] shadow-[0_1px_3px_rgba(0,0,0,0.05),0_1px_2px_-1px_rgba(0,0,0,0.05)]">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-neutral-100 text-neutral-800 antialiased page-inset">
+      <div className="shrink-0">
+        <PageHeader title="Пользователи системы" subtitle="Реестр учётных записей сотрудников и роли доступа" />
+      </div>
+      <div className="shrink-0 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="tablist"
             aria-label="Роль"
-            className="inline-flex items-center gap-1 rounded-lg border border-[rgba(226,232,240,0.7)] bg-[rgba(241,245,249,0.9)] p-[5px]"
+            className="neo-tabs"
           >
             {([
               { id: 'all' as const, label: `Все (${users.length})` },
@@ -145,16 +196,22 @@ export default function UsersPage() {
                     setRoleFilter(tab.id);
                     setPage(1);
                   }}
-                  className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm cursor-pointer transition-colors ${
-                    active ? 'bg-white font-bold text-[#212121]' : 'font-normal text-[#616161] hover:text-[#212121]'
-                  }`}
+                  className="neo-tab"
                 >
                   {tab.label}
                 </button>
               );
             })}
           </div>
+          <button
+            onClick={openCreate}
+            className="neo-button neo-button-primary ml-auto"
+          >
+            <Icon name="user-plus" className="h-[11px] w-[14px]" />
+            <span>+ Добавить сотрудника</span>
+          </button>
         </div>
+        {resetNotice && <div role="status" className="p-3 text-sm">{resetNotice}</div>}
         {(pageError || result?.error) && (
           <div className="mt-3 text-xs font-medium text-red-600">
             {pageError ?? `Не удалось загрузить пользователей: ${result?.error}`}
@@ -162,7 +219,7 @@ export default function UsersPage() {
         )}
       </div>
 
-      <div className="flex-1 px-4 pb-4 overflow-hidden flex flex-col">
+      <div className="flex-1 pb-4 overflow-hidden flex flex-col">
         <div className="flex flex-1 flex-col justify-between overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.05),0_1px_2px_-1px_rgba(0,0,0,0.05)]">
           <div className="overflow-auto">
             <table className="w-full text-left">
@@ -177,6 +234,9 @@ export default function UsersPage() {
                 {pagedUsers.map((user) => {
                   const isMe = me?.id === user.id;
                   const isDispatcher = user.role === 'dispatcher';
+                  const restriction = isDispatcher && user.is_active && activeDispatchers <= 1
+                    ? 'В системе должен остаться хотя бы один активный диспетчер'
+                    : isMe ? 'Нельзя удалить или отключить свой аккаунт' : undefined;
                   return (
                     <tr key={user.id} className="border-b border-neutral-200 transition-colors hover:bg-neutral-100/50">
                       <td className="px-5 py-5">
@@ -194,7 +254,7 @@ export default function UsersPage() {
                           </div>
                           <div className="min-w-0">
                             <div className="text-xs font-bold leading-[18px] text-[#212121]">{fullName(user)}</div>
-                            <div className="pt-1 text-xs text-[#212121]">{user.login}</div>
+                            <div className="pt-1 text-xs text-[#212121]">{user.login}{!user.is_active && ' · Отключён'}</div>
                           </div>
                         </div>
                       </td>
@@ -213,12 +273,38 @@ export default function UsersPage() {
                       </td>
 
                       <td className="px-5 py-5 text-right">
-                        <button
-                          onClick={() => deleteUser(user)}
-                          className="h-[29px] w-[165px] rounded-lg bg-red-700 text-xs font-bold text-white shadow-[0_1px_1px_rgba(196,41,21,0.3)] transition-colors hover:bg-red-800 cursor-pointer"
-                        >
-                          Удалить
-                        </button>
+                        <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(user)}
+                            aria-label={`Редактировать ${fullName(user)}`}
+                            className="neo-button neo-button-secondary h-9 w-9 px-0 text-red-700"
+                          >
+                            <Icon name="edit" className="h-3.5 w-3.5 [&_path]:fill-current" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!me || !!restriction || saving || isLoading}
+                            title={restriction}
+                            onClick={() => toggleUser(user)}
+                            className={`neo-button h-9 w-28 ${user.is_active ? 'neo-button-primary' : 'neo-button-secondary'}`}
+                          >
+                            {user.is_active ? 'Отключить' : 'Включить'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeUser(user)}
+                            disabled={!me || !!restriction || saving || isLoading}
+                            title={restriction ?? 'Удалить сотрудника'}
+                            aria-label={`Удалить сотрудника ${fullName(user)}`}
+                            className="neo-button neo-button-secondary h-9 w-9 px-0 text-red-700"
+                          >
+                            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+                              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                            </svg>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -246,13 +332,14 @@ export default function UsersPage() {
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl border border-neutral-200">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-neutral-900">Новый сотрудник</h3>
-              <button onClick={() => setIsModalOpen(false)} aria-label="Закрыть" className="p-1 rounded-full hover:bg-neutral-100 text-neutral-400 font-bold">
+              <h3 className="text-lg font-bold text-neutral-900">{resetMode ? 'Новый пароль для ' + editing?.login : editing ? 'Редактирование сотрудника' : 'Новый сотрудник'}</h3>
+              <button onClick={() => setIsModalOpen(false)} aria-label="Закрыть" className="neo-button neo-button-secondary neo-button-icon">
                 <CloseIcon className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleCreateUser} className="space-y-3.5 text-xs" noValidate>
+              {!resetMode && <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-neutral-600 mb-1 font-medium">Фамилия *</label>
@@ -281,26 +368,36 @@ export default function UsersPage() {
                 <input
                   type="text"
                   placeholder="i.ivanov"
+                  disabled={!!editing}
                   value={form.login}
                   onChange={(e) => setForm({ ...form, login: e.target.value })}
                   className={inputClass}
                 />
               </div>
 
+              </>}
+              {editing && me && me.id !== editing.id && <button type="button" className="neo-button neo-button-secondary" disabled={saving}
+                onClick={() => { setResetMode(!resetMode); setFormError(null); setForm({...form,password:''}); }}>
+                {resetMode ? 'Вернуться к профилю' : 'Сбросить пароль'}
+              </button>}
+              {(!editing || resetMode) && (
               <div>
-                <label className="block text-neutral-600 mb-1 font-medium">Пароль *</label>
-                <input
-                  type="password"
+                <label htmlFor="staff-password" className="block text-neutral-600 mb-1 font-medium">{resetMode ? 'Новый пароль · минимум 8 символов, заглавные и строчные буквы, цифры' : 'Пароль *'}</label>
+                <PasswordInput
+                  id="staff-password"
                   autoComplete="new-password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
                   className={inputClass}
                 />
               </div>
+              )}
 
+              {!resetMode && <>
               <div>
                 <label className="block text-neutral-600 mb-1 font-medium">Роль в системе *</label>
                 <Dropdown
+                  disabled={!!editing}
                   value={form.role}
                   onChange={(v) => setForm({ ...form, role: v as Role, contractorId: '' })}
                   ariaLabel="Роль в системе"
@@ -325,7 +422,7 @@ export default function UsersPage() {
                   >
                     <option value="">Выберите организацию…</option>
                     {contractors
-                      .filter((c) => c.is_active)
+                      .filter((c) => c.is_active || c.id === editing?.contractor_id)
                       .map((c) => (
                         <option key={c.id} value={String(c.id)}>
                           {c.name}
@@ -335,22 +432,23 @@ export default function UsersPage() {
                 </div>
               )}
 
+              </>}
               {formError && <div className="text-red-600 font-medium">{formError}</div>}
 
               <div className="flex gap-2 pt-3">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-2.5 border border-neutral-200 rounded-xl font-bold text-neutral-600 cursor-pointer"
+                  className="neo-button neo-button-secondary flex-1"
                 >
                   Отмена
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex-1 py-2.5 bg-red-700 text-white rounded-xl font-bold cursor-pointer disabled:opacity-60"
+                  className="neo-button neo-button-primary flex-1"
                 >
-                  Создать
+                  {resetMode ? 'Установить пароль' : editing ? 'Сохранить' : 'Создать'}
                 </button>
               </div>
             </form>

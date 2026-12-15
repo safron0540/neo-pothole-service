@@ -12,9 +12,7 @@ interface OptionProps {
   children?: ReactNode;
 }
 
-interface DropdownProps {
-  value: string | number;
-  onChange: (value: string) => void;
+interface DropdownAppearance {
   children: ReactNode;
   /** Классы самого поля: высота, рамка, фон, текст */
   className?: string;
@@ -30,18 +28,22 @@ interface DropdownProps {
   mutedWhenEmpty?: boolean;
 }
 
-export function Dropdown({
-  value,
-  onChange,
-  children,
-  className = '',
-  wrapperClassName = 'relative inline-block',
-  disabled = false,
-  ariaLabel,
-  leading,
-  arrow = 'chevron',
-  mutedWhenEmpty = false,
-}: DropdownProps) {
+type DropdownProps = DropdownAppearance & (
+  | { multiple?: false; value: string | number; onChange: (value: string) => void }
+  | { multiple: true; value: string[]; onChange: (values: string[]) => void; placeholder: string }
+);
+
+export function Dropdown(props: DropdownProps) {
+  const {
+    children,
+    className = '',
+    wrapperClassName = 'relative inline-block',
+    disabled = false,
+    ariaLabel,
+    leading,
+    arrow = 'chevron',
+    mutedWhenEmpty = false,
+  } = props;
   const options = Children.toArray(children)
     .filter((child): child is ReactElement<OptionProps> => isValidElement(child) && child.type === 'option')
     .map((child) => ({
@@ -49,7 +51,17 @@ export function Dropdown({
       label: child.props.children,
       disabled: Boolean(child.props.disabled),
     }));
-  const current = options.find((o) => o.value === String(value)) ?? options[0];
+  const singleOption = props.multiple ? undefined
+    : options.find((option) => option.value === String(props.value)) ?? options[0];
+  const selectedValues = props.multiple ? props.value : [singleOption?.value];
+  const selectedOptions = options.filter((option) => selectedValues.includes(option.value));
+  const displayLabel = props.multiple
+    ? selectedOptions.map((option) => option.label).reduce<ReactNode[]>((labels, label, index) => {
+        if (index > 0) labels.push(', ');
+        labels.push(label);
+        return labels;
+      }, [])
+    : singleOption?.label;
 
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -81,7 +93,13 @@ export function Dropdown({
   const choose = (index: number) => {
     const option = options[index];
     if (!option || option.disabled) return;
-    onChange(option.value);
+    if (props.multiple) {
+      props.onChange(props.value.includes(option.value)
+        ? props.value.filter((value) => value !== option.value)
+        : [...props.value, option.value]);
+      return;
+    }
+    props.onChange(option.value);
     setOpen(false);
   };
 
@@ -101,13 +119,14 @@ export function Dropdown({
         ...(below < 240 && rect.top > below ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
       });
     }
-    setActive(Math.max(options.findIndex((o) => o.value === current?.value), 0));
+    const selected = options.findIndex((option) => selectedValues.includes(option.value) && !option.disabled);
+    setActive(selected >= 0 ? selected : options.findIndex((option) => !option.disabled));
     setOpen(true);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
-    if (event.key === 'Escape') return setOpen(false);
+    if (event.key === 'Escape' || event.key === 'Tab') return setOpen(false);
     if (!open && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
       event.preventDefault();
       return openList();
@@ -128,7 +147,7 @@ export function Dropdown({
     }
   };
 
-  const muted = mutedWhenEmpty && !current?.value;
+  const muted = mutedWhenEmpty && (props.multiple ? !selectedOptions.length : !singleOption?.value);
 
   return (
     <div ref={root} className={wrapperClassName}>
@@ -146,7 +165,9 @@ export function Dropdown({
         } ${className}`}
       >
         {leading}
-        <span className={`min-w-0 flex-1 truncate ${muted ? 'text-neutral-500' : ''}`}>{current?.label}</span>
+        <span className={`min-w-0 flex-1 truncate ${muted ? 'text-neutral-500' : ''}`}>
+          {props.multiple && !selectedOptions.length ? props.placeholder : displayLabel}
+        </span>
         <svg
           viewBox="0 0 12 12"
           aria-hidden="true"
@@ -168,11 +189,13 @@ export function Dropdown({
             ref={list}
             id={listId}
             role="listbox"
+            aria-label={ariaLabel}
+            aria-multiselectable={props.multiple || undefined}
             style={place}
             className="z-[5000] max-h-72 w-max max-w-[min(90vw,380px)] overflow-auto rounded-2xl border border-neutral-200 bg-white p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.14)]"
           >
             {options.map((option, index) => {
-              const selected = option.value === current?.value;
+              const selected = selectedValues.includes(option.value);
               return (
                 <li
                   key={option.value}
