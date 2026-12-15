@@ -30,9 +30,19 @@ def test_access_token_roundtrip():
 
 
 @pytest.mark.parametrize(
-    ("minutes", "active"), [(31, True), (299, True), (300, False), (301, False)]
+    ("ttl", "minutes", "active"),
+    [
+        (30, 29, True),
+        (30, 30, False),
+        (30, 31, False),
+        (300, 31, True),
+        (300, 299, True),
+        (300, 300, False),
+        (300, 301, False),
+    ],
 )
-def test_access_token_lives_five_hours(minutes, active):
+def test_access_token_lifetime(monkeypatch, ttl, minutes, active):
+    monkeypatch.setattr(security.get_settings(), "jwt_access_minutes", ttl)
     issued = datetime.now(UTC) - timedelta(minutes=minutes)
     token = security.create_access_token(1, "citizen", None, issued, 1)
     assert (security.decode_access_token(token) is not None) == active
