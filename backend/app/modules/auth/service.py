@@ -56,7 +56,9 @@ def register_citizen(session: Session, body: CitizenRegister) -> TokenPair:
         raise ApiError(422, "consent_required", "Нужны согласия на обработку ПДн и геолокацию")
     if not validators.is_strong_password(body.password):
         raise ApiError(
-            422, "weak_password", "Пароль: не меньше 8 символов, заглавные и строчные буквы, цифры"
+            422,
+            "weak_password",
+            "Пароль: от 9 символов, латиница разного регистра и цифры; без кириллицы",
         )
     phone = validators.normalize_phone(body.phone)
     if phone is None:

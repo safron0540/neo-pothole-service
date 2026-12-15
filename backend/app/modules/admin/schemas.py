@@ -75,7 +75,7 @@ class UserCreate(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     role: Role = Field(description="dispatcher или contractor; граждане регистрируются сами")
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=9)
     contractor_id: int | None = Field(None, description="обязателен для роли contractor")
 
 
@@ -97,4 +97,4 @@ class UserOut(BaseModel):
 
 
 class PasswordReset(BaseModel):
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=9)

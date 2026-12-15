@@ -339,7 +339,9 @@ def _user_out(user: User, contractor_id: int | None) -> UserOut:
 def _strong(password: str) -> str:
     if not validators.is_strong_password(password):
         raise ApiError(
-            422, "weak_password", "Пароль: не меньше 8 символов, заглавные и строчные буквы, цифры"
+            422,
+            "weak_password",
+            "Пароль: от 9 символов, латиница разного регистра и цифры; без кириллицы",
         )
     return password
 

@@ -6877,9 +6877,9 @@
           },
           "password": {
             "type": "string",
-            "minLength": 8,
+            "minLength": 9,
             "title": "Password",
-            "description": "≥ 8 символов, буквы разных регистров и цифры"
+            "description": "≥ 9 символов, латинские буквы разных регистров и цифры; кириллица запрещена"
           },
           "first_name": {
             "type": "string",
@@ -8980,7 +8980,7 @@
         "properties": {
           "password": {
             "type": "string",
-            "minLength": 8,
+            "minLength": 9,
             "title": "Password"
           }
         },
@@ -9998,7 +9998,7 @@
           },
           "password": {
             "type": "string",
-            "minLength": 8,
+            "minLength": 9,
             "title": "Password"
           },
           "contractor_id": {

@@ -7,7 +7,8 @@
 import re
 
 PHONE_DIGITS = re.compile(r"\D")
-MIN_PASSWORD_LENGTH = 8
+MIN_PASSWORD_LENGTH = 9
+CYRILLIC_LETTERS = re.compile(r"[\u0400-\u052F]")
 
 
 def normalize_login(value: str) -> str:
@@ -28,12 +29,13 @@ def normalize_phone(value: str) -> str | None:
 
 
 def is_strong_password(value: str) -> bool:
-    """Не меньше 8 символов, буквы разных регистров и цифры (БЗ-3)."""
+    """Не меньше 9 символов, латинские буквы разных регистров и цифры; без кириллицы."""
     return (
         len(value) >= MIN_PASSWORD_LENGTH
-        and any(c.islower() for c in value)
-        and any(c.isupper() for c in value)
+        and re.search(r"[a-z]", value) is not None
+        and re.search(r"[A-Z]", value) is not None
         and any(c.isdigit() for c in value)
+        and CYRILLIC_LETTERS.search(value) is None
     )
 
 

@@ -7,7 +7,10 @@ from app.schemas import Role
 
 class CitizenRegister(BaseModel):
     email: str = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    password: str = Field(min_length=8, description="≥ 8 символов, буквы разных регистров и цифры")
+    password: str = Field(
+        min_length=9,
+        description="≥ 9 символов, латинские буквы разных регистров и цифры; кириллица запрещена",
+    )
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     phone: str = Field(pattern=r"^\+?[0-9 ()-]{10,20}$", description="приводится к E.164")

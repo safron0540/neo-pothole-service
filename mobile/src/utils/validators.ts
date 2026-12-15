@@ -1,8 +1,9 @@
-// БЗ-3: не менее 8 символов, буквы разных регистров и цифры.
+// БЗ-3: не менее 9 символов, латинские буквы разных регистров и цифры.
 export function passwordChecks(password: string) {
   return [
-    { ok: password.length >= 8, label: 'Не менее 8 символов' },
-    { ok: /[a-zа-яё]/.test(password) && /[A-ZА-ЯЁ]/.test(password), label: 'Буквы разных регистров' },
+    { ok: password.length >= 9, label: 'Не менее 9 символов' },
+    { ok: /[a-z]/.test(password) && /[A-Z]/.test(password), label: 'Латинские буквы разных регистров' },
+    { ok: !/[\u0400-\u052f]/.test(password), label: 'Без кириллицы' },
     { ok: /\d/.test(password), label: 'Хотя бы одна цифра' },
   ];
 }

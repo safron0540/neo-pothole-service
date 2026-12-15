@@ -31,6 +31,9 @@ def test_req_007_phone_e164(raw, expected):
         ("secret123", False),
         ("SECRET123", False),
         ("Secretabc", False),
+        ("Secret12", False),
+        ("Секрет123", False),
+        ("SecretА23", False),
         ("Sec12", False),
     ],
 )
