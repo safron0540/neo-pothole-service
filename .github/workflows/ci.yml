@@ -208,6 +208,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Configure Firebase Android app
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > google-services.json
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 is not configured; this APK cannot receive FCM messages."
+          fi
+
       - name: Verify Expo bundle export
         run: npx expo export --platform android
 
@@ -297,17 +307,20 @@ jobs:
               docker compose exec -T backend alembic upgrade head
             fi
 
-            # Проверка /api/v1/health (порт из .env, по умолчанию 8000)
-            port="$( { grep -E '^BACKEND_PORT=' .env 2>/dev/null || true; } | tail -n1 | cut -d= -f2 )"
-            url="http://localhost:${port:-8000}/api/v1/health"
+            # После миграций проверяем, что запрос доходит до API через Nginx.
+            nginx_address="$(docker compose port nginx 80)"
+            url="http://127.0.0.1:${nginx_address##*:}/api/v1/health"
             ok=0
             for _ in $(seq 1 15); do
-              if curl -fsS "$url" > /dev/null; then ok=1; break; fi
+              if [ "$(curl -fs --connect-timeout 2 --max-time 4 -o /dev/null -w '%{http_code}' "$url")" = 200 ]; then
+                ok=1
+                break
+              fi
               sleep 4
             done
             docker compose ps
             if [ "$ok" -ne 1 ]; then
-              docker compose logs --tail=50 backend || true
+              docker compose logs --tail=50 nginx backend || true
               echo "Health check failed: $url"
               exit 1
             fi
@@ -316,7 +329,8 @@ jobs:
             if [ -d tests/smoke ] && [ -f tests/smoke/requirements.txt ]; then
               echo "Запуск smoke-автотестов на стенде..."
               python3 -m pip install -q -r tests/smoke/requirements.txt 2>/dev/null || true
-              BASE_URL="http://127.0.0.1:${port:-8000}" python3 -m pytest tests/smoke -v || true
+              backend_address="$(docker compose port backend 8000)"
+              BASE_URL="http://127.0.0.1:${backend_address##*:}" python3 -m pytest tests/smoke -v || true
             fi
 
             docker image prune -f > /dev/null

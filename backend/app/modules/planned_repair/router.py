@@ -1,9 +1,12 @@
 """Плановый ремонт: предложения по участкам улиц 100 м (REQ-046, UC-10)."""
 
-from fastapi import APIRouter
+from typing import Annotated
 
-from app.deps import DbSession, DispatcherUser, Paging
-from app.errors import ERROR_RESPONSES
+from fastapi import APIRouter, Query, UploadFile
+
+from app.deps import ContractorStaff, DbSession, DispatcherUser, Paging
+from app.errors import ERROR_RESPONSES, ApiError
+from app.modules.media.router import read_limited
 from app.modules.planned_repair import service
 from app.modules.planned_repair.schemas import (
     DecisionIn,
@@ -27,7 +30,7 @@ def list_planned_repairs(
     paging: Paging,
     status: ProposalStatus | None = "open",
     district_id: int | None = None,
-    street_group: StreetGroup | None = None,
+    street_group: Annotated[list[StreetGroup] | None, Query()] = None,
 ) -> Page[PlannedRepairOut]:
     """По умолчанию только открытые. Предложение открывается, когда отклонённых малых ям
     на участке 100 м больше порога группы улицы, и закрывается само, когда их не больше.
@@ -57,3 +60,21 @@ def decide_planned_repair(
     """«Включить в план» (plan), «Оставить точечный ремонт» (spot), «Ремонт выполнен» (done).
     После spot и done ямы участка считаются заново с момента решения [D] (В-16)."""
     return service.decide(session, user.id, proposal_id, body)
+
+
+@router.get("/contractor/planned-repairs", summary="Участки моей организации")
+def contractor_plans(
+    user: ContractorStaff, session: DbSession, paging: Paging
+) -> Page[PlannedRepairOut]:
+    if user.contractor_id is None:
+        raise ApiError(403, "no_contractor", "Организация не назначена")
+    return service.list_proposals(session, paging, None, None, None, user.contractor_id)
+
+
+@router.post("/contractor/planned-repairs/{proposal_id}/complete", status_code=204)
+def complete_plan(
+    proposal_id: int, image: UploadFile, user: ContractorStaff, session: DbSession
+) -> None:
+    if user.contractor_id is None:
+        raise ApiError(403, "no_contractor", "Организация не назначена")
+    service.complete(session, user.id, user.contractor_id, proposal_id, read_limited(image))

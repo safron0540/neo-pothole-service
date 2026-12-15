@@ -7,7 +7,12 @@ from fastapi import APIRouter, status
 from app.deps import CitizenUser, DbSession
 from app.errors import ERROR_RESPONSES
 from app.modules.notifications import service
-from app.modules.notifications.schemas import DeviceTokenIn, MarkRead, NotificationOut
+from app.modules.notifications.schemas import (
+    DeviceTokenDelete,
+    DeviceTokenIn,
+    MarkRead,
+    NotificationOut,
+)
 
 router = APIRouter(tags=["citizen"], responses=ERROR_RESPONSES)
 
@@ -40,3 +45,12 @@ def mark_read(body: MarkRead, user: CitizenUser, session: DbSession) -> None:
 def register_device_token(body: DeviceTokenIn, user: CitizenUser, session: DbSession) -> None:
     """Приложение присылает FCM-токен после входа и при его смене."""
     service.register_device_token(session, user.id, body.fcm_token, body.platform)
+
+
+@router.delete(
+    "/me/device-token",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Отвязать токен устройства для push",
+)
+def unregister_device_token(body: DeviceTokenDelete, user: CitizenUser, session: DbSession) -> None:
+    service.unregister_device_token(session, user.id, body.fcm_token)

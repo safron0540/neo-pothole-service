@@ -14,14 +14,14 @@ export interface StatusEvent {
 
 export interface Report {
   id: number;
-  address: string | null;
+  address: string;
   status: ReportStatus;
-  createdAt: string | null; // ISO, UTC
-  defectClass: 'Большая' | 'Маленькая' | null;
+  createdAt: string; // ISO, UTC
+  defectClass: 'Большая' | 'Маленькая';
   lat: number | null;
   lng: number | null;
   comment?: string;
+  history: StatusEvent[];
   photoBeforeUrl?: string;
   photoAfterUrl?: string;
-  history: StatusEvent[];
 }

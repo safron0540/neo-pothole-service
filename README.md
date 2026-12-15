@@ -41,7 +41,7 @@ docker compose --profile monitoring up -d    # Prometheus :9090 и Grafana :3000
 0 19 * * *  cd /workspace && ./backend/scripts/backup.sh >> backups/backup.log 2>&1
 ```
 
-`cleanup` удаляет фото без заявки старше суток (проверили фото, но заявку не подали) и истёкшие refresh-токены. `backup.sh` кладёт в `backups/` дамп базы и архив фото, хранит 7 дней (`KEEP_DAYS`). Как восстановить на чистой машине — в начале [`backend/scripts/backup.sh`](backend/scripts/backup.sh). Папка `backups/` в Git не идёт.
+`cleanup` удаляет фото без заявки старше суток (проверили фото, но заявку не подали) и истёкшие refresh-токены. `backup.sh` сохраняет два последних полных комплекта в `backups/backup-*`: дамп базы `db.dump` и архив `photos.tar.gz`. Как восстановить на чистой машине — в начале [`backend/scripts/backup.sh`](backend/scripts/backup.sh). Папка `backups/` в Git не идёт.
 
 ### База и демо-данные
 
@@ -56,9 +56,15 @@ docker compose exec backend python -m scripts.load_zones        # зоны по�
 
 Улицы, их группы и районы задаёт `backend/scripts/street_groups.csv` (пока черновик, проверяет команда). Скрипты можно запускать повторно: строки обновляются по номеру OSM, дублей нет. Публичный Overpass бывает перегружен, скрипты повторяют запрос сами; ответ можно сохранить (`--save файл.json`) и загрузить без сети (`--file файл.json`). `seed_demo` печатает пароли новых пользователей один раз; задать свой: переменная `SEED_PASSWORD`.
 
-### ML-сервис (заглушка)
+В «Улицах и районах» именованные улицы сгруппированы по названию и близости геометрии.
+Фрагменты и проезды без названий можно открыть отдельно. Если локально уже есть заполненная
+база, для этой версии достаточно выполнить миграцию перед проверкой экрана. Повторный импорт OSM
+сохраняет правки, сделанные через API справочника после обновления.
 
-`ml_service` в compose пока заглушка: `POST /predict` (поле `image`) отвечает `{has_pit, class, pits_count, confidence, model_version}` — предложение формата для модели (В-34). Режим задаёт `ML_STUB_MODE` в `.env`: `random` (по умолчанию, ответ зависит от фото), `big`, `small`, `no_pit`, `unavailable` (503), `slow` (ждёт дольше таймаута 8 с).
+### ML-сервис (YOLO)
+
+Контейнер `ml_service` запускает локальную модель YOLO на CPU. `POST /predict` принимает
+`image` и возвращает `{has_pit, class, pits_count, confidence, model_version}`.
 
 ## Запуск backend локально
 

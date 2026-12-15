@@ -1105,7 +1105,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^(priority|detected_at)$",
+              "pattern": "^(priority|detected_at|oldest|defect_class|street_group|contractor)$",
               "default": "priority",
               "title": "Sort"
             }
@@ -2995,6 +2995,30 @@
             }
           },
           {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "on_review",
+                    "accepted",
+                    "rejected",
+                    "needs_clarification",
+                    "in_progress",
+                    "done"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -3090,6 +3114,92 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/contractor/requests/counts": {
+      "get": {
+        "tags": [
+          "contractor"
+        ],
+        "summary": "Счётчики заявок моей организации",
+        "operationId": "contractor_counts_api_v1_contractor_requests_counts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractorRequestCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/contractor/requests/{request_id}": {
@@ -3510,6 +3620,93 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DeviceTokenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "citizen"
+        ],
+        "summary": "Отвязать токен устройства для push",
+        "operationId": "unregister_device_token_api_v1_me_device_token_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceTokenDelete"
               }
             }
           },
@@ -4173,12 +4370,401 @@
         }
       }
     },
+    "/api/v1/street-catalog": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Справочник улиц",
+        "operationId": "list_street_catalog_api_v1_street_catalog_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "unnamed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unnamed"
+            }
+          },
+          {
+            "name": "district_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "District Id"
+            }
+          },
+          {
+            "name": "missing_district",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing District"
+            }
+          },
+          {
+            "name": "street_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "А",
+                    "Б",
+                    "В",
+                    "Г",
+                    "Д",
+                    "Е"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Street Group"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_StreetCatalogRow_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/street-catalog/{street_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Части улицы",
+        "operationId": "street_catalog_detail_api_v1_street_catalog__street_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "street_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Street Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreetCatalogDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Изменить улицу целиком",
+        "operationId": "update_street_catalog_api_v1_street_catalog__street_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "street_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Street Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreetUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreetCatalogDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/streets": {
       "get": {
         "tags": [
           "admin"
         ],
-        "summary": "Улицы",
+        "summary": "Фрагменты улиц",
         "operationId": "list_streets_api_v1_streets_get",
         "security": [
           {
@@ -4833,6 +5419,99 @@
         }
       }
     },
+    "/api/v1/contractor-districts": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Сохранить распределение районов между подрядчиками",
+        "operationId": "update_contractor_districts_api_v1_contractor_districts_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "$ref": "#/components/schemas/ContractorDistricts"
+                },
+                "type": "array",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/contractors/{contractor_id}": {
       "patch": {
         "tags": [
@@ -5078,6 +5757,16 @@
                 }
               ],
               "title": "Is Active"
+            }
+          },
+          {
+            "name": "staff_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Staff Only"
             }
           },
           {
@@ -5379,6 +6068,95 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Удалить сотрудника",
+        "description": "Сохраняет авторство в истории. Себя и последнего активного диспетчера удалить нельзя.",
+        "operationId": "delete_user_api_v1_users__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/users/{user_id}/reset-password": {
@@ -5488,7 +6266,7 @@
           "reports"
         ],
         "summary": "Отчёт: количество заявок",
-        "description": "Строки по районам, подрядчикам или группам улиц: всего, по статусам, выполнено,\nв срок, просрочено. Слитые дубликаты не считаются (В-18).",
+        "description": "Строки по районам, подрядчикам или группам улиц: всего, по статусам, выполнено,\nв срок, просрочено. Период по дате подачи [detected_from, detected_to), с часовым поясом.\nСлитые дубликаты не считаются (В-18).",
         "operationId": "count_report_api_v1_reports_count_get",
         "security": [
           {
@@ -5647,6 +6425,21 @@
               ],
               "title": "Detected To"
             }
+          },
+          {
+            "name": "repair_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "regular",
+                "planned"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Repair Type"
+            }
           }
         ],
         "responses": {
@@ -5729,7 +6522,7 @@
           "reports"
         ],
         "summary": "Отчёт: среднее время выполнения",
-        "description": "По выполненным заявкам: среднее, минимум и максимум часов от обнаружения до\nвыполнения, доля выполненных в срок.",
+        "description": "По выполненным заявкам: среднее, минимум и максимум часов от обнаружения до\nвыполнения, доля выполненных в срок. Отбор по дате подачи [detected_from, detected_to).",
         "operationId": "avg_time_report_api_v1_reports_avg_time_get",
         "security": [
           {
@@ -5861,6 +6654,21 @@
               ],
               "title": "Detected To"
             }
+          },
+          {
+            "name": "repair_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "regular",
+                "planned"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Repair Type"
+            }
           }
         ],
         "responses": {
@@ -5943,7 +6751,7 @@
           "reports"
         ],
         "summary": "Рейтинг подрядчиков",
-        "description": "По доле выполненных в срок (completed_at ≤ planned_due_at [D]), затем по числу\nвыполненных. Срок — от обнаружения (В-17 а); avg_work_hours — от «В работе» (В-17 б).",
+        "description": "По доле выполненных в срок (completed_at ≤ planned_due_at [D]), затем по числу\nвыполненных. Период completed_* применяется к завершённым работам, detected_* ко всем.\nСрок — от обнаружения (В-17 а); avg_work_hours — от «В работе» (В-17 б).",
         "operationId": "contractor_rating_api_v1_contractors_rating_get",
         "security": [
           {
@@ -6044,6 +6852,55 @@
               ],
               "title": "Detected To"
             }
+          },
+          {
+            "name": "completed_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Completed From"
+            }
+          },
+          {
+            "name": "completed_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Completed To"
+            }
+          },
+          {
+            "name": "repair_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "regular",
+                "planned"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Repair Type"
+            }
           }
         ],
         "responses": {
@@ -6130,7 +6987,7 @@
           "reports"
         ],
         "summary": "История заявок подрядчика",
-        "description": "Все заявки подрядчика, сначала новые: срок, дата выполнения, в срок или нет.",
+        "description": "Период выполнения возвращает только завершённые заявки. Верхняя граница исключается.",
         "operationId": "contractor_history_api_v1_contractors__contractor_id__history_get",
         "security": [
           {
@@ -6145,6 +7002,65 @@
             "schema": {
               "type": "integer",
               "title": "Contractor Id"
+            }
+          },
+          {
+            "name": "completed_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Completed Only"
+            }
+          },
+          {
+            "name": "completed_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Completed From"
+            }
+          },
+          {
+            "name": "completed_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Completed To"
+            }
+          },
+          {
+            "name": "repair_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "regular",
+                "planned"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Repair Type"
             }
           },
           {
@@ -6306,15 +7222,18 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "А",
-                    "Б",
-                    "В",
-                    "Г",
-                    "Д",
-                    "Е"
-                  ],
-                  "type": "string"
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "А",
+                      "Б",
+                      "В",
+                      "Г",
+                      "Д",
+                      "Е"
+                    ],
+                    "type": "string"
+                  }
                 },
                 {
                   "type": "null"
@@ -6625,6 +7544,217 @@
           }
         }
       }
+    },
+    "/api/v1/contractor/planned-repairs": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Участки моей организации",
+        "operationId": "contractor_plans_api_v1_contractor_planned_repairs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlannedRepairOut_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contractor/planned-repairs/{proposal_id}/complete": {
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Complete Plan",
+        "operationId": "complete_plan_api_v1_contractor_planned_repairs__proposal_id__complete_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_complete_plan_api_v1_contractor_planned_repairs__proposal_id__complete_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Нет токена или он недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Роль не подходит",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Не найдено (чужая заявка тоже 404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт: version, недопустимый переход, занятое значение",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка в данных запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Ещё не реализовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6692,6 +7822,10 @@
             "type": "integer",
             "title": "Done"
           },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
           "avg_hours": {
             "anyOf": [
               {
@@ -6743,6 +7877,7 @@
         "required": [
           "key",
           "done",
+          "total_hours",
           "avg_hours",
           "min_hours",
           "max_hours",
@@ -6764,6 +7899,20 @@
           "image"
         ],
         "title": "Body_analyze_photo_api_v1_photos_analyze_post"
+      },
+      "Body_complete_plan_api_v1_contractor_planned_repairs__proposal_id__complete_post": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "Body_complete_plan_api_v1_contractor_planned_repairs__proposal_id__complete_post"
       },
       "Body_complete_request_api_v1_contractor_requests__request_id__complete_post": {
         "properties": {
@@ -6790,9 +7939,9 @@
           },
           "password": {
             "type": "string",
-            "minLength": 8,
+            "minLength": 9,
             "title": "Password",
-            "description": "≥ 8 символов, буквы разных регистров и цифры"
+            "description": "От 9 символов, латинские буквы и цифры"
           },
           "first_name": {
             "type": "string",
@@ -6805,6 +7954,18 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Last Name"
+          },
+          "patronymic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patronymic"
           },
           "phone": {
             "type": "string",
@@ -6863,6 +8024,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -6881,9 +8045,6 @@
           "is_overdue": {
             "type": "boolean",
             "title": "Is Overdue"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           },
           "citizen_comment": {
             "anyOf": [
@@ -6927,10 +8088,10 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
-          "location",
           "citizen_comment",
           "photo_before_url",
           "photo_after_url",
@@ -6966,6 +8127,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -6984,9 +8148,6 @@
           "is_overdue": {
             "type": "boolean",
             "title": "Is Overdue"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           }
         },
         "type": "object",
@@ -6995,12 +8156,13 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
-          "is_overdue",
-          "location"
+          "is_overdue"
         ],
-        "title": "CitizenRequestSummary"
+        "title": "CitizenRequestSummary",
+        "description": "Строка списка собственных заявок гражданина."
       },
       "ClassChange": {
         "properties": {
@@ -7041,6 +8203,30 @@
           "version"
         ],
         "title": "ContractorAssign"
+      },
+      "ContractorDistricts": {
+        "properties": {
+          "contractor_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Contractor Id"
+          },
+          "district_ids": {
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0.0
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "District Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contractor_id",
+          "district_ids"
+        ],
+        "title": "ContractorDistricts"
       },
       "ContractorIn": {
         "properties": {
@@ -7109,6 +8295,13 @@
               }
             ]
           },
+          "district_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "District Ids"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
@@ -7124,6 +8317,34 @@
           "is_active"
         ],
         "title": "ContractorOut"
+      },
+      "ContractorRequestCounts": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "in_progress": {
+            "type": "integer",
+            "title": "In Progress"
+          },
+          "overdue": {
+            "type": "integer",
+            "title": "Overdue"
+          },
+          "done": {
+            "type": "integer",
+            "title": "Done"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "in_progress",
+          "overdue",
+          "done"
+        ],
+        "title": "ContractorRequestCounts"
       },
       "ContractorRequestOut": {
         "properties": {
@@ -7153,6 +8374,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -7171,9 +8395,6 @@
           "is_overdue": {
             "type": "boolean",
             "title": "Is Overdue"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           },
           "house_number": {
             "anyOf": [
@@ -7242,10 +8463,10 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
-          "location",
           "house_number",
           "street_group",
           "photo_before_url",
@@ -7331,6 +8552,10 @@
             ],
             "title": "Group By"
           },
+          "citizen_requests": {
+            "type": "integer",
+            "title": "Citizen Requests"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/CountRow"
@@ -7350,6 +8575,7 @@
         "type": "object",
         "required": [
           "group_by",
+          "citizen_requests",
           "rows",
           "total",
           "generated_at"
@@ -7358,12 +8584,29 @@
       },
       "CountRow": {
         "properties": {
+          "contractor_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Contractor Names"
+          },
           "key": {
             "$ref": "#/components/schemas/ReportKey"
           },
           "total": {
             "type": "integer",
             "title": "Total"
+          },
+          "planned": {
+            "type": "integer",
+            "title": "Planned",
+            "default": 0
+          },
+          "done_with_due": {
+            "type": "integer",
+            "title": "Done With Due",
+            "default": 0
           },
           "by_status": {
             "additionalProperties": {
@@ -7399,6 +8642,7 @@
         },
         "type": "object",
         "required": [
+          "contractor_names",
           "key",
           "total",
           "by_status",
@@ -7418,7 +8662,7 @@
               "done"
             ],
             "title": "Decision",
-            "description": "plan и spot — из open; done — из planned. Иначе 409 invalid_transition"
+            "description": "plan — передать открытый участок подрядчику, done — завершить ремонт"
           },
           "comment": {
             "anyOf": [
@@ -7431,13 +8675,41 @@
               }
             ],
             "title": "Comment"
+          },
+          "contractor_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contractor Id"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "decision"
         ],
         "title": "DecisionIn"
+      },
+      "DeviceTokenDelete": {
+        "properties": {
+          "fcm_token": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Fcm Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fcm_token"
+        ],
+        "title": "DeviceTokenDelete"
       },
       "DeviceTokenIn": {
         "properties": {
@@ -7487,6 +8759,9 @@
               }
             ],
             "title": "Address"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Point"
           },
           "detected_at": {
             "type": "string",
@@ -7573,9 +8848,6 @@
             "type": "integer",
             "title": "Version",
             "description": "передаётся в действиях диспетчера; при конфликте 409"
-          },
-          "location": {
-            "$ref": "#/components/schemas/Point"
           },
           "accuracy_m": {
             "anyOf": [
@@ -7741,6 +9013,7 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
@@ -7752,7 +9025,6 @@
           "needs_group",
           "needs_contractor",
           "version",
-          "location",
           "accuracy_m",
           "house_number",
           "street_id",
@@ -7799,6 +9071,9 @@
               }
             ],
             "title": "Address"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Point"
           },
           "detected_at": {
             "type": "string",
@@ -7893,6 +9168,7 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue",
@@ -7933,6 +9209,11 @@
           "id": {
             "type": "integer",
             "title": "Id"
+          },
+          "has_boundary": {
+            "type": "boolean",
+            "title": "Has Boundary",
+            "default": false
           }
         },
         "type": "object",
@@ -8239,6 +9520,14 @@
             "type": "integer",
             "title": "Id"
           },
+          "repair_type": {
+            "type": "string",
+            "enum": [
+              "regular",
+              "planned"
+            ],
+            "title": "Repair Type"
+          },
           "status": {
             "$ref": "#/components/schemas/StatusOut"
           },
@@ -8319,6 +9608,7 @@
         "type": "object",
         "required": [
           "id",
+          "repair_type",
           "status",
           "defect_class",
           "address",
@@ -8529,6 +9819,28 @@
             ],
             "title": "Phone",
             "description": "только у гражданина"
+          },
+          "patronymic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patronymic"
+          },
+          "contractor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contractor Name"
           },
           "contractor_id": {
             "anyOf": [
@@ -8807,6 +10119,37 @@
         ],
         "title": "Page[RequestSummary]"
       },
+      "Page_StreetCatalogRow_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StreetCatalogRow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[StreetCatalogRow]"
+      },
       "Page_StreetOut_": {
         "properties": {
           "items": {
@@ -9005,6 +10348,39 @@
             "title": "Threshold",
             "description": "порог группы: открыто, если ям больше порога"
           },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "photo_after_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo After Url"
+          },
+          "completed_pits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Pits"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -9028,6 +10404,16 @@
             "title": "Decided At",
             "description": "когда диспетчер принял решение"
           },
+          "contractor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "decision_comment": {
             "anyOf": [
               {
@@ -9046,6 +10432,18 @@
           "updated_at": {
             "type": "string",
             "title": "Updated At"
+          },
+          "suggested_contractor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Contractor Id",
+            "description": "Подрядчик по центру участка, пока диспетчер не подтвердил назначение"
           },
           "requests": {
             "items": {
@@ -9137,6 +10535,39 @@
             "title": "Threshold",
             "description": "порог группы: открыто, если ям больше порога"
           },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "photo_after_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo After Url"
+          },
+          "completed_pits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Pits"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -9159,6 +10590,16 @@
             ],
             "title": "Decided At",
             "description": "когда диспетчер принял решение"
+          },
+          "contractor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "decision_comment": {
             "anyOf": [
@@ -9242,6 +10683,10 @@
             "type": "integer",
             "title": "Done On Time"
           },
+          "done_late": {
+            "type": "integer",
+            "title": "Done Late"
+          },
           "on_time_share": {
             "anyOf": [
               {
@@ -9295,6 +10740,7 @@
           "is_active",
           "done",
           "done_on_time",
+          "done_late",
           "on_time_share",
           "in_progress",
           "overdue_now",
@@ -9458,6 +10904,9 @@
             ],
             "title": "Address"
           },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
           "detected_at": {
             "type": "string",
             "title": "Detected At"
@@ -9484,6 +10933,7 @@
           "status",
           "defect_class",
           "address",
+          "location",
           "detected_at",
           "planned_due_at",
           "is_overdue"
@@ -9539,6 +10989,53 @@
             ],
             "title": "Reject Reason",
             "description": "при отклонении обязательна"
+          },
+          "defect_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "big",
+                  "small"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defect Class"
+          },
+          "street_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "А",
+                  "Б",
+                  "В",
+                  "Г",
+                  "Д",
+                  "Е"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street Group"
+          },
+          "contractor_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contractor Id",
+            "description": "при принятии заявки"
           }
         },
         "type": "object",
@@ -9574,6 +11071,132 @@
         ],
         "title": "StatusOut",
         "description": "Статус заявки: код для программ и русская подпись для экрана (В-37)."
+      },
+      "StreetCatalogDetail": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "district_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "District Ids"
+          },
+          "street_groups": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "А",
+                    "Б",
+                    "В",
+                    "Г",
+                    "Д",
+                    "Е"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Street Groups"
+          },
+          "part_count": {
+            "type": "integer",
+            "title": "Part Count"
+          },
+          "has_missing_district": {
+            "type": "boolean",
+            "title": "Has Missing District"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/StreetOut"
+            },
+            "type": "array",
+            "title": "Parts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "district_ids",
+          "street_groups",
+          "part_count",
+          "has_missing_district",
+          "parts"
+        ],
+        "title": "StreetCatalogDetail"
+      },
+      "StreetCatalogRow": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "district_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "District Ids"
+          },
+          "street_groups": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "А",
+                    "Б",
+                    "В",
+                    "Г",
+                    "Д",
+                    "Е"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Street Groups"
+          },
+          "part_count": {
+            "type": "integer",
+            "title": "Part Count"
+          },
+          "has_missing_district": {
+            "type": "boolean",
+            "title": "Has Missing District"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "district_ids",
+          "street_groups",
+          "part_count",
+          "has_missing_district"
+        ],
+        "title": "StreetCatalogRow"
       },
       "StreetGroupChange": {
         "properties": {
@@ -9730,7 +11353,14 @@
             "title": "Street Group"
           },
           "district_id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "District Id"
           },
           "osm_id": {
@@ -9813,7 +11443,7 @@
           "access_token": {
             "type": "string",
             "title": "Access Token",
-            "description": "30 минут"
+            "description": "5 часов по умолчанию"
           },
           "refresh_token": {
             "type": "string",
@@ -10006,7 +11636,7 @@
               }
             ],
             "title": "Is Active",
-            "description": "пользователей не удаляем, а отключаем"
+            "description": "Временное отключение или включение учётной записи"
           },
           "contractor_id": {
             "anyOf": [

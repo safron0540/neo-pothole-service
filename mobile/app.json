@@ -40,7 +40,14 @@
           "locationWhenInUsePermission": "Геолокация нужна, чтобы определить место ямы."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#C42915",
+          "defaultChannel": "default"
+        }
+      ]
     ]
   }
 }

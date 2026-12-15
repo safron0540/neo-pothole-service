@@ -134,6 +134,7 @@ def test_logout_revokes_refresh(client, session):
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
     body = {"refresh_token": tokens["refresh_token"]}
     assert client.post(f"{API}/auth/logout", json=body, headers=headers).status_code == 204
+    assert client.get(f"{API}/me", headers=headers).status_code == 401
     assert client.post(f"{API}/auth/refresh", json=body).status_code == 401
 
 

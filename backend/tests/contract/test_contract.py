@@ -35,6 +35,7 @@ MVP = {
     ("get", "/me/notifications"),
     ("post", "/me/notifications/read"),
     ("put", "/me/device-token"),
+    ("delete", "/me/device-token"),
     ("get", "/requests"),
     ("get", "/requests/{request_id}"),
     ("get", "/requests/{request_id}/events"),
@@ -67,6 +68,7 @@ MVP = {
     ("get", "/users"),
     ("post", "/users"),
     ("patch", "/users/{user_id}"),
+    ("delete", "/users/{user_id}"),
     ("post", "/users/{user_id}/reset-password"),
 }
 # Фото по подписанной ссылке: подпись заменяет токен

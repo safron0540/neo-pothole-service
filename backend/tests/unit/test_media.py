@@ -90,6 +90,8 @@ def test_v_34_ml_prediction_parsed():
     [
         lambda r: httpx2.Response(503, json={"detail": "down"}),
         lambda r: httpx2.Response(200, text="not json"),
+        lambda r: httpx2.Response(200, json={"has_pit": False, "class": "big"}),
+        lambda r: httpx2.Response(200, json={"has_pit": True, "class": "big", "confidence": 2}),
         lambda r: httpx2.Response(200, json={"has_pit": True, "class": None}),
     ],
 )

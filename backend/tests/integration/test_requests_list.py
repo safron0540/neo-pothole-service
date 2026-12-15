@@ -70,6 +70,43 @@ def test_sort_by_detected_at_newest_first(client, session, dispatcher, district)
     assert ids(client, dispatcher, district, sort="detected_at") == [fresh, old]
 
 
+def test_dispatcher_sort_preserves_coordinates(client, session, dispatcher, district):
+    assigned = add_request(
+        session,
+        56.48,
+        84.95,
+        district_id=district,
+        street_group="Е",
+        detected_at=NOW - timedelta(days=1),
+        contractor_id=add_contractor(session),
+    )
+    fresh = add_request(
+        session,
+        56.51,
+        84.99,
+        district_id=district,
+        street_group="А",
+        detected_at=NOW,
+        defect_class="small",
+    )
+    for sort, expected in {
+        "oldest": [assigned, fresh],
+        "street_group": [fresh, assigned],
+        "defect_class": [assigned, fresh],
+        "contractor": [assigned, fresh],
+    }.items():
+        response = client.get(
+            f"{API}/requests", params={"district_id": district, "sort": sort}, headers=dispatcher
+        )
+        assert response.status_code == 200, response.text
+        items = response.json()["items"]
+        assert [row["id"] for row in items] == expected, sort
+        assert {row["id"]: row["location"] for row in items} == {
+            assigned: {"lat": 56.48, "lon": 84.95},
+            fresh: {"lat": 56.51, "lon": 84.99},
+        }
+
+
 def test_req_050_status_filter_accepts_several(client, session, dispatcher, district):
     on_review = new(session, district)
     clarify = new(session, district, status="needs_clarification")
@@ -147,6 +184,7 @@ def test_paging_and_summary_fields(client, session, dispatcher, district):
     assert page["total"] == 3 and page["limit"] == 2 and len(page["items"]) == 2
     item = page["items"][0]
     assert item["district"]["id"] == district and item["version"] == 1
+    assert item["location"] == {"lat": 60.0, "lon": 100.0}
     assert item["needs_group"] is False and item["status"]["code"] == "on_review"
     assert set(created) >= {i["id"] for i in page["items"]}
 

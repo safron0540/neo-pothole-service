@@ -34,7 +34,14 @@ from app.modules.media.models import Photo
 from app.modules.media.service import photo_url
 from app.modules.notifications.models import Notification
 from app.modules.planned_repair import service as planned_repair
-from app.modules.requests.filters import NEWEST_ORDER, PRIORITY_ORDER, RequestFilter, conditions
+from app.modules.requests.filters import (
+    GROUP_RANK,
+    NEWEST_ORDER,
+    PRIORITY_ORDER,
+    RequestFilter,
+    conditions,
+    overdue_condition,
+)
 from app.modules.requests.models import InternalNote, Request, RequestEvent
 from app.modules.requests.schemas import (
     Applicant,
@@ -42,6 +49,7 @@ from app.modules.requests.schemas import (
     CitizenRequestSummary,
     ClassChange,
     ContractorAssign,
+    ContractorRequestCounts,
     ContractorRequestOut,
     DispatcherRequestOut,
     DispatcherRequestSummary,
@@ -211,6 +219,9 @@ def change_status(
             409, "street_group_required", "Укажите группу улицы: без неё нет срока устранения"
         )
 
+    if target in (DONE, REJECTED):
+        request.duplicate_of_id = None
+        clear_candidates(session, request.id)
     request.status = target
     request.version += 1
     if target in (ACCEPTED, REJECTED, NEEDS_CLARIFICATION) and not follow:
@@ -242,17 +253,50 @@ def change_status(
 def dispatcher_change_status(
     session: Session, actor_id: int, request_id: int, body: StatusChange
 ) -> DispatcherRequestOut:
-    """PATCH /requests/{id}/status: принять, отклонить, уточнить (UC-05)."""
+    """Решение и правки карточки (UC-05) сохраняются одной транзакцией."""
     request = lock(session, request_id)
     check_version(request, body.version)
-    change_status(
-        session, request, body.to, actor_id, "dispatcher", body.comment, body.reject_reason
-    )
+    try:
+        if body.contractor_id is not None and body.to != ACCEPTED:
+            raise ApiError(422, "invalid_assignment", "Назначение доступно при принятии заявки")
+        if body.defect_class is not None and body.defect_class != request.defect_class:
+            _change_class(session, request, actor_id, body.defect_class)
+        if body.street_group is not None and body.street_group != request.street_group:
+            _change_street_group(session, request, actor_id, body.street_group)
+        if body.to == ACCEPTED and request.street_group and request.planned_due_at is None:
+            # Старые записи могут иметь категорию, но не иметь рассчитанного срока.
+            if request.deadline_snapshot is not None:
+                request.planned_due_at = request.detected_at + request.deadline_snapshot
+            else:
+                request.planned_due_at = rules.due_at(
+                    request.detected_at, geo.deadline_hours(session, request.street_group)
+                )
+                if request.planned_due_at is not None:
+                    request.deadline_snapshot = request.planned_due_at - request.detected_at
+        if body.contractor_id is not None:
+            _assign_contractor(session, request, actor_id, body.contractor_id)
+        change_status(
+            session, request, body.to, actor_id, "dispatcher", body.comment, body.reject_reason
+        )
+    except ApiError:
+        if body.defect_class is not None or body.street_group is not None or body.contractor_id:
+            session.rollback()
+        raise
     session.commit()
     return dispatcher_card(session, request_id)
 
 
 # --- Дубликаты -------------------------------------------------------------------------
+
+
+def clear_candidates(session: Session, main_id: int) -> None:
+    session.execute(
+        text(
+            "UPDATE requests SET duplicate_of_id=NULL,version=version+1 "
+            "WHERE duplicate_of_id=:id AND merged_into_id IS NULL"
+        ),
+        {"id": main_id},
+    )
 
 
 def merge(
@@ -273,6 +317,8 @@ def merge(
         raise ApiError(409, "already_merged", "Заявка уже слита с другой")
     if main.merged_into_id is not None:
         raise ApiError(409, "main_is_merged", "Основная заявка сама слита: выберите её основную")
+    if main.status not in rules.ACTIVE_STATUSES and not (main.status == request.status == REJECTED):
+        raise ApiError(409, "main_closed", "Основная заявка уже закрыта")
     if request.status == DONE:
         raise ApiError(409, "request_closed", "Выполненную заявку слить нельзя")
 
@@ -284,6 +330,9 @@ def merge(
         merged.duplicate_of_id = None
         merged.version += 1
         add_event(session, merged.id, "merged", actor_id, into_id=main.id)
+    clear_candidates(session, request.id)
+    if main.duplicate_of_id == request.id:
+        main.duplicate_of_id = None
     request.duplicates_count = 0
     main.duplicates_count += 1 + len(children)
     main.version += 1
@@ -321,21 +370,37 @@ def change_class(
     """Класс правится только до принятия (В-5); рекомендация считается заново при показе."""
     request = lock(session, request_id)
     check_version(request, body.version)
+    _change_class(session, request, actor_id, body.defect_class)
+    session.commit()
+    return dispatcher_card(session, request_id)
+
+
+def _change_class(session: Session, request: Request, actor_id: int, defect_class: str) -> None:
     if request.status not in rules.CLASS_EDITABLE_STATUSES:
         raise ApiError(409, "class_locked", "Класс меняется только до решения по заявке")
-    if body.defect_class != request.defect_class:
+    if defect_class != request.defect_class:
         add_event(
             session,
             request.id,
             "class_changed",
             actor_id,
-            **{"from": request.defect_class, "to": body.defect_class},
+            **{"from": request.defect_class, "to": defect_class},
         )
-        request.defect_class = body.defect_class
+        request.defect_class = defect_class
         request.class_source = "dispatcher"
+        clear_candidates(session, request.id)
+        point = location_of(session, request.id)
+        request.duplicate_of_id = geo.find_duplicate(
+            session, point.lat, point.lon, defect_class, request.id
+        )
+        # Сохраняем норматив на дату подачи (UC-12).
+        if request.deadline_snapshot is not None:
+            request.planned_due_at = request.detected_at + request.deadline_snapshot
+        elif request.planned_due_at is None:
+            request.planned_due_at = rules.due_at(
+                request.detected_at, geo.deadline_hours(session, request.street_group)
+            )
         request.version += 1
-    session.commit()
-    return dispatcher_card(session, request_id)
 
 
 def change_street_group(
@@ -344,23 +409,32 @@ def change_street_group(
     """Группа улицы до решения (REQ-057, В-3); срок пересчитывается от момента обнаружения."""
     request = lock(session, request_id)
     check_version(request, body.version)
+    _change_street_group(session, request, actor_id, body.street_group)
+    session.commit()
+    return dispatcher_card(session, request_id)
+
+
+def _change_street_group(
+    session: Session, request: Request, actor_id: int, street_group: str
+) -> None:
     if request.status not in rules.GROUP_EDITABLE_STATUSES:
         raise ApiError(409, "group_locked", "Группа улицы меняется только до решения по заявке")
-    if body.street_group != request.street_group:
+    if street_group != request.street_group:
         add_event(
             session,
             request.id,
             "group_changed",
             actor_id,
-            **{"from": request.street_group, "to": body.street_group},
+            **{"from": request.street_group, "to": street_group},
         )
-        request.street_group = body.street_group
+        request.street_group = street_group
         request.planned_due_at = rules.due_at(
-            request.detected_at, geo.deadline_hours(session, body.street_group)
+            request.detected_at, geo.deadline_hours(session, street_group)
+        )
+        request.deadline_snapshot = (
+            request.planned_due_at - request.detected_at if request.planned_due_at else None
         )
         request.version += 1
-    session.commit()
-    return dispatcher_card(session, request_id)
 
 
 def assign_contractor(
@@ -369,9 +443,17 @@ def assign_contractor(
     """Назначить или сменить подрядчика (REQ-058). «Принято» сразу уходит в «В работе»."""
     request = lock(session, request_id)
     check_version(request, body.version)
+    _assign_contractor(session, request, actor_id, body.contractor_id)
+    session.commit()
+    return dispatcher_card(session, request_id)
+
+
+def _assign_contractor(
+    session: Session, request: Request, actor_id: int, contractor_id: int
+) -> None:
     if request.status in (REJECTED, DONE):
         raise ApiError(409, "request_closed", "Заявка закрыта: подрядчика уже не назначить")
-    contractor = session.get(Contractor, body.contractor_id)
+    contractor = session.get(Contractor, contractor_id)
     if contractor is None or not contractor.is_active:
         raise ApiError(422, "contractor_inactive", "Подрядчик не найден или неактивен (В-7)")
     if contractor.id != request.contractor_id:
@@ -387,8 +469,6 @@ def assign_contractor(
         session.flush()
     if request.status == ACCEPTED:
         change_status(session, request, IN_PROGRESS, None, rules.SYSTEM)
-    session.commit()
-    return dispatcher_card(session, request_id)
 
 
 def request_events(session: Session, request_id: int) -> list[EventOut]:
@@ -629,22 +709,47 @@ def add_note(session: Session, author_id: int, request_id: int, text_: str) -> N
 CONTRACTOR_STATUSES = (ACCEPTED, IN_PROGRESS, DONE)
 
 
-def contractor_requests(
-    session: Session, contractor_id: int, paging: Pagination, overdue: bool | None
-) -> Page[RequestSummary]:
-    """Заявки своей организации (REQ-061): сначала в работе с ближним сроком, потом выполненные."""
-    now = datetime.now(UTC)
-    query = select(Request).where(
+def _contractor_scope(contractor_id: int):
+    return (
         Request.contractor_id == contractor_id,
         Request.status.in_(CONTRACTOR_STATUSES),
         Request.merged_into_id.is_(None),
     )
+
+
+def contractor_request_counts(session: Session, contractor_id: int) -> ContractorRequestCounts:
+    now = datetime.now(UTC)
+    total, in_progress, overdue, done = session.execute(
+        select(
+            func.count(Request.id),
+            func.count(Request.id).filter(Request.status == IN_PROGRESS),
+            func.count(Request.id).filter(overdue_condition(now)),
+            func.count(Request.id).filter(Request.status == DONE),
+        ).where(*_contractor_scope(contractor_id))
+    ).one()
+    return ContractorRequestCounts(total=total, in_progress=in_progress, overdue=overdue, done=done)
+
+
+def contractor_requests(
+    session: Session,
+    contractor_id: int,
+    paging: Pagination,
+    overdue: bool | None,
+    status: str | None = None,
+) -> Page[RequestSummary]:
+    """Заявки своей организации (REQ-061): сначала в работе с ближним сроком, потом выполненные."""
+    now = datetime.now(UTC)
+    query = select(Request).where(*_contractor_scope(contractor_id))
+    if status is not None:
+        query = query.where(Request.status == status)
     if overdue is not None:
         late = Request.status.in_(rules.OVERDUE_STATUSES) & (Request.planned_due_at < now)
         query = query.where(late if overdue else ~late)
     total = session.scalar(select(func.count()).select_from(query.subquery()))
-    rows = session.scalars(
-        query.order_by(
+    point = cast(Request.location, Geometry)
+    rows = session.execute(
+        query.add_columns(func.ST_Y(point), func.ST_X(point))
+        .order_by(
             (Request.status == DONE).asc(),
             Request.planned_due_at.asc().nulls_last(),
             Request.id,
@@ -653,7 +758,10 @@ def contractor_requests(
         .offset(paging.offset)
     )
     return Page(
-        items=[RequestSummary(**summary_fields(r, now)) for r in rows],
+        items=[
+            RequestSummary(**summary_fields(r, now), location=Point(lat=lat, lon=lon))
+            for r, lat, lon in rows
+        ],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -693,8 +801,9 @@ def complete(
 
     Фото «после» моделью не проверяется (В-20), только формат и размер.
     """
-    _own_request(session, contractor_id, request_id)
     request = lock(session, request_id)
+    if request.contractor_id != contractor_id:
+        raise not_found()
     if request.status != IN_PROGRESS:
         raise ApiError(409, "transition_not_allowed", "Выполнить можно только заявку «В работе»")
     info = media.check_image(data)
@@ -716,9 +825,16 @@ def list_requests(
     now = datetime.now(UTC)
     where = conditions(f, now)
     total = session.scalar(select(func.count()).select_from(Request).where(*where))
-    order = PRIORITY_ORDER if sort == "priority" else NEWEST_ORDER
+    point = cast(Request.location, Geometry)
+    order = {
+        "priority": PRIORITY_ORDER,
+        "oldest": (Request.detected_at.asc(), Request.id),
+        "defect_class": (Request.defect_class.asc(), *NEWEST_ORDER),
+        "street_group": (GROUP_RANK, *NEWEST_ORDER),
+        "contractor": (func.lower(Contractor.name).asc().nulls_last(), *NEWEST_ORDER),
+    }.get(sort, NEWEST_ORDER)
     rows = session.execute(
-        select(Request, District.name, Contractor.name)
+        select(Request, District.name, Contractor.name, func.ST_Y(point), func.ST_X(point))
         .outerjoin(District, District.id == Request.district_id)
         .outerjoin(Contractor, Contractor.id == Request.contractor_id)
         .where(*where)
@@ -728,8 +844,11 @@ def list_requests(
     )
     return Page(
         items=[
-            DispatcherRequestSummary(**dispatcher_summary_fields(r, district, contractor, now))
-            for r, district, contractor in rows
+            DispatcherRequestSummary(
+                **dispatcher_summary_fields(r, district, contractor, now),
+                location=Point(lat=lat, lon=lon),
+            )
+            for r, district, contractor, lat, lon in rows
         ],
         total=total,
         limit=paging.limit,
@@ -844,7 +963,7 @@ def create_request(
     if existing is not None:
         return citizen_request(session, author_id, existing.id), False
 
-    photo = session.get(Photo, body.photo_id)
+    photo = session.get(Photo, body.photo_id, with_for_update=True)
     if photo is None or photo.uploader_id != author_id:
         raise ApiError(422, "foreign_photo", "Фото не найдено: загрузите его заново")
     used = session.scalar(
@@ -853,12 +972,19 @@ def create_request(
         .where(or_(Request.before_photo_id == photo.id, Request.after_photo_id == photo.id))
     )
     if used:
+        existing = _existing(session, author_id, body.client_request_id)
+        if existing is not None:
+            return citizen_request(session, author_id, existing.id), False
         raise ApiError(409, "photo_used", "Это фото уже прикреплено к другой заявке")
     defect = _class_from_photo(photo, body.manual_class)
 
     lat, lon = body.location.lat, body.location.lon
     now = datetime.now(UTC)
     match = geo.match_address(session, lat, lon)
+    # Сериализуем поиск и вставку только для одного класса в пределах транзакции.
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(7011,:k)"), {"k": int(defect["defect_class"] == "big")}
+    )
     request = Request(
         client_request_id=body.client_request_id,
         author_id=author_id,
@@ -879,6 +1005,8 @@ def create_request(
         duplicate_of_id=geo.find_duplicate(session, lat, lon, defect["defect_class"]),
         **defect,
     )
+    if request.planned_due_at:
+        request.deadline_snapshot = request.planned_due_at - now
     session.add(request)
     try:
         session.flush()

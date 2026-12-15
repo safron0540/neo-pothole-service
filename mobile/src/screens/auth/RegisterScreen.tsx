@@ -20,6 +20,7 @@ export default function RegisterScreen() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [emailTouched, setEmailTouched] = useState(false);
   const [password, setPassword] = useState('');
   const [consentPd, setConsentPd] = useState(false);
   const [consentGeo, setConsentGeo] = useState(false);
@@ -57,7 +58,16 @@ export default function RegisterScreen() {
         <View style={styles.logo}><Logo size="large" /></View>
         <TextField label="ФИО" placeholder="Иванов Иван Иванович" value={name} onChangeText={setName} />
         <TextField label="Телефон" placeholder="+7 (___) ___-__-__" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
-        <TextField label="Электронная почта" placeholder="ivanov@mail.ru" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
+        <TextField
+          label="Электронная почта"
+          placeholder="ivanov@mail.ru"
+          value={email}
+          onChangeText={setEmail}
+          onBlur={() => setEmailTouched(true)}
+          error={emailTouched && email.length > 0 && !isEmail(email) ? 'Введите адрес в формате name@example.ru.' : undefined}
+          keyboardType="email-address"
+          autoCapitalize="none"
+        />
         <TextField label="Пароль" placeholder="Введите пароль" value={password} onChangeText={setPassword} secureTextEntry />
         {password.length > 0 && (
           <View style={styles.rules}>

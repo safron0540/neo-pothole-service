@@ -23,3 +23,7 @@ class MarkRead(BaseModel):
 class DeviceTokenIn(BaseModel):
     fcm_token: str = Field(min_length=1, max_length=255)
     platform: Literal["android"] = "android"
+
+
+class DeviceTokenDelete(BaseModel):
+    fcm_token: str = Field(min_length=1, max_length=255)

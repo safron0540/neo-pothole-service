@@ -47,17 +47,17 @@ class RequestSummary(BaseModel):
     status: StatusOut
     defect_class: DefectClass
     address: str | None
+    location: Point
     detected_at: UtcDateTime
     planned_due_at: UtcDateTime | None
     is_overdue: bool
 
 
 class CitizenRequestSummary(RequestSummary):
-    location: Point
+    """Строка списка собственных заявок гражданина."""
 
 
 class CitizenRequestOut(RequestSummary):
-    location: Point
     citizen_comment: str | None
     photo_before_url: str = Field(description="подписанная ссылка, 15 минут")
     photo_after_url: str | None
@@ -82,7 +82,6 @@ class DispatcherRequestSummary(RequestSummary):
 
 
 class DispatcherRequestOut(DispatcherRequestSummary):
-    location: Point
     accuracy_m: float | None
     house_number: str | None
     street_id: int | None
@@ -102,8 +101,14 @@ class DispatcherRequestOut(DispatcherRequestSummary):
     version: int = Field(description="передаётся в действиях диспетчера; при конфликте 409")
 
 
+class ContractorRequestCounts(BaseModel):
+    total: int
+    in_progress: int
+    overdue: int
+    done: int
+
+
 class ContractorRequestOut(RequestSummary):
-    location: Point
     house_number: str | None
     street_group: StreetGroup | None
     photo_before_url: str
@@ -117,6 +122,9 @@ class StatusChange(BaseModel):
     version: int
     comment: str | None = Field(None, max_length=2000, description="при отклонении обязателен")
     reject_reason: RejectReason | None = Field(None, description="при отклонении обязательна")
+    defect_class: DefectClass | None = None
+    street_group: StreetGroup | None = None
+    contractor_id: int | None = Field(None, gt=0, description="при принятии заявки")
 
 
 class ClassChange(BaseModel):

@@ -112,6 +112,21 @@ def test_uc_05_group_then_accept(client, session, dispatcher):
     assert accepted.status_code == 200 and accepted.json()["status"]["code"] == "accepted"
 
 
+def test_dispatcher_save_rolls_back_partial_card_edits(client, session, dispatcher):
+    request_id = new_request(session, defect_class="small", street_group=None, planned_due_at=None)
+    contractor = add_contractor(session)
+    session.commit()
+    route = f"/requests/{request_id}/status"
+    decision = {"to": "accepted", "version": 1, "defect_class": "big", "street_group": "Г"}
+    rejected = call(client, dispatcher, "PATCH", route, json={**decision, "contractor_id": 10**12})
+    assert rejected.status_code == 422
+    card = call(client, dispatcher, "GET", f"/requests/{request_id}").json()
+    assert (card["version"], card["defect_class"], card["street_group"]) == (1, "small", None)
+    saved = call(client, dispatcher, "PATCH", route, json={**decision, "contractor_id": contractor})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["status"]["code"] == "in_progress"
+
+
 def test_req_058_assign_contractor_moves_accepted_to_work(client, session, dispatcher):
     request_id = new_request(session, status="accepted")
     contractor_id = add_contractor(session)
@@ -190,6 +205,7 @@ def test_req_061_contractor_list_and_overdue(client, session, worker):
     new_request(session, status="on_review", contractor_id=own)  # ещё не решена
     page = call(client, worker["headers"], "GET", "/contractor/requests").json()
     assert [i["id"] for i in page["items"]] == [late, on_time]
+    assert page["items"][0]["location"] == {"lat": 60.0, "lon": 100.0}
     assert page["items"][0]["is_overdue"] is True
     overdue = call(client, worker["headers"], "GET", "/contractor/requests?overdue=true").json()
     assert [i["id"] for i in overdue["items"]] == [late]

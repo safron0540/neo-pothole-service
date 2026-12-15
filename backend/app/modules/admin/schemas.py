@@ -1,6 +1,6 @@
 """Справочники и сотрудники (REQ-064, 073…075, UC-12, UC-13)."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PositiveInt
 
 from app.schemas import GeoLineString, GeoMultiPolygon, Role, StreetGroup
 
@@ -11,6 +11,7 @@ class DistrictIn(BaseModel):
 
 class DistrictOut(DistrictIn):
     id: int
+    has_boundary: bool = False
 
 
 class StreetGroupOut(BaseModel):
@@ -41,9 +42,22 @@ class StreetOut(BaseModel):
     id: int
     name: str
     street_group: StreetGroup | None
-    district_id: int
+    district_id: int | None
     osm_id: int | None
     geometry: GeoLineString
+
+
+class StreetCatalogRow(BaseModel):
+    id: int
+    name: str
+    district_ids: list[int]
+    street_groups: list[StreetGroup | None]
+    part_count: int
+    has_missing_district: bool
+
+
+class StreetCatalogDetail(StreetCatalogRow):
+    parts: list[StreetOut]
 
 
 class ContractorIn(BaseModel):
@@ -61,12 +75,18 @@ class ContractorUpdate(BaseModel):
     is_active: bool | None = Field(None, description="неактивному ничего не назначается (В-7)")
 
 
+class ContractorDistricts(BaseModel):
+    contractor_id: PositiveInt
+    district_ids: list[PositiveInt] = Field(max_length=100)
+
+
 class ContractorOut(BaseModel):
     id: int
     name: str
     phone: str
     email: str
     zone: GeoMultiPolygon | None
+    district_ids: list[int] = Field(default_factory=list)
     is_active: bool
 
 
@@ -82,7 +102,9 @@ class UserCreate(BaseModel):
 class UserUpdate(BaseModel):
     first_name: str | None = Field(None, min_length=1, max_length=100)
     last_name: str | None = Field(None, min_length=1, max_length=100)
-    is_active: bool | None = Field(None, description="пользователей не удаляем, а отключаем")
+    is_active: bool | None = Field(
+        None, description="Временное отключение или включение учётной записи"
+    )
     contractor_id: int | None = None
 
 
