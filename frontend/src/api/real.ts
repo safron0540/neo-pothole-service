@@ -8,6 +8,12 @@ import type {
   DispatcherRequestOut,
   DispatcherRequestSummary,
   DistrictOut,
+  HeatmapOut,
+  PlannedRepairDecision,
+  PlannedRepairDetail,
+  PlannedRepairOut,
+  PlannedRepairStatus,
+  HeatmapQuery,
   MapPoint,
   MapQuery,
   MeOut,
@@ -15,6 +21,10 @@ import type {
   EventOut,
   NoteOut,
   RequestsQuery,
+  ContractorRating,
+  ReportQuery,
+  DistrictCountRow,
+  DistrictReportRow,
   Role,
   StatusChange,
   StreetIn,
@@ -30,7 +40,7 @@ import type {
 
 import { ApiError, AUTH_EXPIRED_EVENT, KEYS, session } from './core';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:4010/api/v1';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 async function toApiError(response: Response): Promise<ApiError> {
   const body = (await response.json().catch(() => ({}))) as { code?: string; message?: string; details?: unknown };
@@ -192,8 +202,29 @@ export const realApi = {
     return request<ContractorRequestOut>(`/contractor/requests/${id}/complete`, { method: 'POST', body: formData });
   },
 
+  getContractorRatings: (range: Pick<ReportQuery, 'detected_from' | 'detected_to'>) =>
+    request<ContractorRating[]>(`/contractors/rating${qs(range)}`),
+
+  getDistrictReport: async (params: ReportQuery): Promise<DistrictReportRow[]> => {
+    const query = qs({ ...params, group_by: 'district' });
+    const [counts, times] = await Promise.all([
+      request<{ rows: DistrictCountRow[] }>(`/reports/count${query}`),
+      request<{ rows: Pick<DistrictReportRow, 'key' | 'avg_hours'>[] }>(`/reports/avg-time${query}`),
+    ]);
+    const hoursByDistrict = new Map(times.rows.map((row) => [row.key.id, row.avg_hours]));
+    return counts.rows.map((row) => ({ ...row, avg_hours: hoursByDistrict.get(row.key.id) ?? null }));
+  },
+
   // --- Карта ---
   getMapPoints: (params: MapQuery) => request<MapPoint[]>(`/map/points${qs(params)}`),
+  getHeatmap: (params: HeatmapQuery) => request<HeatmapOut>(`/map/heatmap${qs(params)}`),
+
+  // --- Плановый ремонт ---
+  getPlannedRepairs: (params?: { status?: PlannedRepairStatus; street_group?: StreetGroupCode; limit?: number; offset?: number }) =>
+    request<Page<PlannedRepairOut>>(`/planned-repairs${qs(params)}`),
+  getPlannedRepair: (id: number) => request<PlannedRepairDetail>(`/planned-repairs/${id}`),
+  decidePlannedRepair: (id: number, decision: PlannedRepairDecision, comment?: string) =>
+    request<PlannedRepairDetail>(`/planned-repairs/${id}/decision`, json('POST', { decision, comment })),
 
   // --- Справочники ---
   getDistricts: () => request<DistrictOut[]>('/districts'),

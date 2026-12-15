@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useRef, useMemo, type ReactNode } from 'react';
 import { Pagination } from '../../components/Pagination';
 import { api, ApiError } from '../../api';
 import type {
@@ -15,6 +15,7 @@ import { DEFECT_CLASS_LABEL, STATUS_COLOR, statusLabel } from '../../data/refere
 import { useReference } from '../../data/useReference';
 import { formatDateTime, formatTime, remainingChip, remainingInfo } from '../../utils/format';
 import { Icon } from '../../components/Icon';
+import { Dropdown } from '../../components/Dropdown';
 
 import { CameraIcon, ImageOffIcon, Spinner } from '../../components/UiIcons';
 const PAGE_SIZE = 4;
@@ -56,6 +57,9 @@ function describeEvent(e: EventOut): string {
     const to = typeof e.payload.to === 'string' ? statusLabel(e.payload.to) : '';
     return from ? `${from} → ${to}` : to || EVENT_LABEL.status_changed;
   }
+  if (e.type === 'merged' && typeof e.payload.merged_id === 'number') {
+    return `Присоединена заявка № ${e.payload.merged_id}`;
+  }
   return EVENT_LABEL[e.type] ?? e.type;
 }
 
@@ -71,46 +75,164 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
   const [queueTick, setQueueTick] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(focusRequestId);
 
-  // ---- Очередь «На проверке»: сортировку и страницы делает бэкенд ----
-  const queueKey = `${queueTab}|${page}|${queueTick}`;
-  const [queue, setQueue] = useState<{
-    key: string;
+
+    const [queue, setQueue] = useState<{
+    tick: number;
     items: DispatcherRequestSummary[];
-    total: number;
     error?: string;
   } | null>(null);
 
+  const [now, setNow] = useState(Date.now);
+
   useEffect(() => {
     let cancelled = false;
-    api
-      .getRequests({
-        // «Новые» — на проверке; «На уточнении» — ждут ответа заявителя; «Просроченные» — оба статуса с просроченным сроком
-        status: queueTab === 'clarify' ? ['needs_clarification'] : queueTab === 'overdue' ? ['on_review', 'needs_clarification'] : ['on_review'],
-        overdue: queueTab === 'overdue' ? true : undefined,
-        sort: 'priority',
-        limit: PAGE_SIZE,
-        offset: (page - 1) * PAGE_SIZE,
-      })
-      .then((data) => {
+
+    async function loadQueue() {
+      const rows = new Map<number, DispatcherRequestSummary>();
+      let offset = 0;
+
+      while (!cancelled) {
+        const batch = await api.getRequests({
+          status: ['on_review', 'needs_clarification'],
+          sort: 'priority',
+          limit: 200,
+          offset,
+        });
+
         if (cancelled) return;
-        // Решили последнюю заявку на странице — возвращаемся на предыдущую
-        if (data.items.length === 0 && data.total > 0 && page > 1) {
-          setPage(page - 1);
-          return;
+
+        for (const row of batch.items) {
+          rows.set(row.id, row);
         }
-        setQueue({ key: queueKey, items: data.items, total: data.total });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setQueue({ key: queueKey, items: [], total: 0, error: errorText(err) });
-      });
+
+        offset += batch.items.length;
+        if (batch.items.length === 0 || offset >= batch.total) break;
+      }
+
+      setNow(Date.now());
+      setQueue({ tick: queueTick, items: Array.from(rows.values()) });
+    }
+
+    loadQueue().catch((err: unknown) => {
+      if (!cancelled) {
+        setQueue({ tick: queueTick, items: [], error: errorText(err) });
+      }
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [queueKey, queueTab, page]);
+  }, [queueTick]);
 
-  const isQueueLoading = queue?.key !== queueKey;
-  const items = queue?.items ?? [];
-  const total = queue?.total ?? 0;
+  // Обновляем вкладки, когда наступает ближайший срок заявки.
+  useEffect(() => {
+    let nextDue = Infinity;
+
+    for (const row of queue?.items ?? []) {
+      const due = Date.parse(row.planned_due_at ?? '');
+      if (due > now && due < nextDue) nextDue = due;
+    }
+
+    if (!Number.isFinite(nextDue)) return;
+
+    const delay = Math.min(2_147_483_647, Math.max(0, nextDue - Date.now()));
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+
+    return () => window.clearTimeout(timer);
+  }, [queue, now]);
+
+  const isQueueLoading = queue?.tick !== queueTick;
+
+  const filtered = useMemo(() => {
+    return (queue?.items ?? []).filter((row) => {
+      const expired =
+        row.planned_due_at != null && Date.parse(row.planned_due_at) <= now;
+
+      if (queueTab === 'overdue') return expired;
+      if (expired) return false;
+
+      const status = queueTab === 'new' ? 'on_review' : 'needs_clarification';
+      return row.status.code === status;
+    });
+  }, [queue, queueTab, now]);
+
+  const total = filtered.length;
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const visiblePage = Math.min(page, lastPage);
+
+  const items = useMemo(() => {
+    const start = (visiblePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, visiblePage]);
+
+  useEffect(() => {
+    if (!isQueueLoading && page !== visiblePage) {
+      setPage(visiblePage);
+    }
+  }, [isQueueLoading, page, visiblePage]);
+
+  // ---- Очередь «На проверке»: сортировку и страницы делает бэкенд ----
+  // const queueKey = `${queueTab}|${page}|${queueTick}`;
+  // const [queue, setQueue] = useState<{
+  //   key: string;
+  //   items: DispatcherRequestSummary[];
+  //   total: number;
+  //   error?: string;
+  // } | null>(null);
+
+  // useEffect(() => {
+  //   let cancelled = false;
+  //   api
+  //     .getRequests({
+  //       // «Новые» — на проверке; «На уточнении» — ждут ответа заявителя; «Просроченные» — оба статуса с просроченным сроком
+  //       status: queueTab === 'clarify' ? ['needs_clarification'] : queueTab === 'overdue' ? ['on_review', 'needs_clarification'] : ['on_review'],
+  //       overdue: queueTab === 'overdue' ? true : undefined,
+  //       sort: 'priority',
+  //       limit: PAGE_SIZE,
+  //       offset: (page - 1) * PAGE_SIZE,
+  //     })
+  //     .then((data) => {
+  //       if (cancelled) return;
+  //       // Решили последнюю заявку на странице — возвращаемся на предыдущую
+  //       if (data.items.length === 0 && data.total > 0 && page > 1) {
+  //         setPage(page - 1);
+  //         return;
+  //       }
+  //       setQueue({ key: queueKey, items: data.items, total: data.total });
+  //     })
+  //     .catch((err: unknown) => {
+  //       if (!cancelled) setQueue({ key: queueKey, items: [], total: 0, error: errorText(err) });
+  //     });
+  //   return () => {
+  //     cancelled = true;
+  //   };
+  // }, [queueKey, queueTab, page]);
+
+  // const isQueueLoading = queue?.key !== queueKey;
+  // const items = queue?.items ?? [];
+  // const total = queue?.total ?? 0;
+
+  // ---- Миниатюры фото в карточках очереди ----
+  // В списке заявок API фото не отдаёт (только в карточке заявки), поэтому для видимых карточек запрашиваем
+  // карточки заявок и берём photo_before_url. Ссылки на фото живут 15 минут, поэтому кэш обновляем раз в 10 минут.
+  // Чтобы не делать лишние запросы, бэкенду можно добавить photo_before_url в DispatcherRequestSummary.
+  const [thumbs, setThumbs] = useState<Record<number, { url: string | null; at: number }>>({});
+  const thumbsRef = useRef(thumbs);
+  useEffect(() => {
+    thumbsRef.current = thumbs;
+  }, [thumbs]);
+
+  useEffect(() => {
+    const now = Date.now();
+    for (const item of items) {
+      const cached = thumbsRef.current[item.id];
+      if (cached && now - cached.at < 10 * 60 * 1000) continue;
+      api
+        .getRequestById(item.id)
+        .then((d) => setThumbs((prev) => ({ ...prev, [item.id]: { url: d.photo_before_url || null, at: Date.now() } })))
+        .catch(() => setThumbs((prev) => ({ ...prev, [item.id]: { url: null, at: Date.now() } })));
+    }
+  }, [items]);
 
   // Как в макете: пока заявка не выбрана, справа подсказка «Выберите заявку из списка слева»
   const activeId = selectedId;
@@ -171,7 +293,7 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-neutral-100 text-neutral-800 antialiased">
       <header className="min-h-[42px] px-4 sm:px-6 py-1 flex items-center gap-3 shrink-0 border-b border-neutral-200">
-        <h1 className="text-xl sm:text-2xl font-bold leading-tight text-neutral-800">
+        <h1 className="page-title">
           Требует решения: {QUEUE_TABS.find((tab) => tab.id === queueTab)?.title}
         </h1>
         {isQueueLoading && <Spinner className="w-4 h-4 animate-spin text-red-700" />}
@@ -212,7 +334,7 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
                     setPage(1);
                     setSelectedId(null);
                   }}
-                  className={`flex-1 whitespace-nowrap px-2 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  className={`flex-1 whitespace-nowrap px-2 py-1.5 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
                     active ? 'bg-red-700 text-white shadow-sm' : 'text-neutral-700 hover:bg-neutral-100'
                   }`}
                 >
@@ -242,15 +364,26 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className={`px-2 py-0.5 rounded text-[11px] leading-[16px] font-normal ${CHIP_TONE[chip.tone]}`}>
+                    <span className={`px-2 py-0.5 rounded text-xs font-normal ${CHIP_TONE[chip.tone]}`}>
                       {chip.label}
                     </span>
                     <span className="text-xs text-neutral-600">{formatDateTime(item.detected_at)}</span>
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <div className="w-16 h-16 shrink-0 rounded-lg border border-neutral-200 bg-neutral-100 flex items-center justify-center text-neutral-400">
-                      <CameraIcon className="w-5 h-5" />
+                    <div className="w-16 h-16 shrink-0 overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100 flex items-center justify-center text-neutral-400">
+                      {thumbs[item.id]?.url ? (
+                        // Фото целиком в уменьшенном виде (вертикальные тоже помещаются)
+                        <img
+                          src={thumbs[item.id].url ?? ''}
+                          alt=""
+                          loading="lazy"
+                          onError={() => setThumbs((prev) => ({ ...prev, [item.id]: { url: null, at: Date.now() } }))}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <CameraIcon className="w-5 h-5" />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm text-neutral-600">ID {item.id}</div>
@@ -266,7 +399,7 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
           </div>
 
           {/* Как в макете: плашка «Показано 4 из 8» прижата к низу колонки */}
-          <div className="mt-auto rounded-xl bg-white px-2 py-3 shadow-[0_1px_1px_rgba(0,0,0,0.05)]">
+          <div className="mt-auto rounded-xl bg-white px-4 py-3 shadow-[0_1px_1px_rgba(0,0,0,0.05)]">
             <Pagination currentPage={page} totalItems={total} pageSize={PAGE_SIZE} onPageChange={setPage} />
           </div>
         </section>
@@ -277,6 +410,12 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
               key={current.detail.id}
               detail={current.detail}
               events={current.events}
+              onMerged={(source, target) => {
+                setSelectedId((id) => id === source ? target : id);
+                setNotice({ type: 'ok', text: `Заявка № ${source} объединена с основной № ${target}.` });
+                setQueueTick((t) => t + 1);
+                setDetailTick((t) => t + 1);
+              }}
               onDecided={handleDecided}
               onConflict={handleConflict}
               onError={(text) => setNotice({ type: 'error', text })}
@@ -311,12 +450,13 @@ export default function DispatcherPage({ focusRequestId = null }: DispatcherPage
 interface RequestCardProps {
   detail: DispatcherRequestOut;
   events: EventOut[];
+  onMerged: (source: number, target: number) => void;
   onDecided: (id: number, text: string) => void;
   onConflict: (message: string) => void;
   onError: (text: string) => void;
 }
 
-function RequestCard({ detail, events, onDecided, onConflict, onError }: RequestCardProps) {
+function RequestCard({ detail, events, onDecided, onMerged, onConflict, onError }: RequestCardProps) {
   const { streetGroups, contractors } = useReference();
 
   const [selectedClass, setSelectedClass] = useState<DefectClass>(detail.defect_class);
@@ -330,10 +470,33 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
 
   const canDecide = detail.status.code === 'on_review' || detail.status.code === 'needs_clarification';
   const canAskClarification = detail.status.code === 'on_review';
-  const remaining = remainingInfo(detail.planned_due_at);
+  const remaining = remainingInfo(detail.planned_due_at, detail.status.code === 'done' ? detail.completed_at : undefined);
 
   // Неактивных подрядчиков в выборе не показываем (кроме уже назначенного)
   const contractorOptions = contractors.filter((c) => c.is_active || c.id === detail.contractor?.id);
+
+  const [mainId, setMainId] = useState(String(detail.duplicate_of_id ?? ''));
+  const merge = async () => {
+    const target = Number(mainId);
+    if (submitting.current) return;
+    if (!Number.isSafeInteger(target) || target <= 0 || target === detail.id) {
+      return setFormError('Укажите номер другой основной заявки.');
+    }
+    if (!window.confirm(`Объединить заявку № ${detail.id} с основной № ${target}?`)) return;
+    setFormError(null);
+    submitting.current = true;
+    setIsSubmitting(true);
+    try {
+      await api.mergeRequest(detail.id, target, detail.version);
+      onMerged(detail.id, target);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) onConflict(err.message);
+      else onError(errorText(err));
+    } finally {
+      submitting.current = false;
+      setIsSubmitting(false);
+    }
+  };
 
   const handleDecision = async (to: Decision) => {
     if (!canDecide || submitting.current) return;
@@ -387,12 +550,12 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-normal text-[#131B2E]">Карточка заявки ID {detail.id}</h2>
           <span
-            className="px-3 h-[15px] leading-[15px] rounded-xl text-[11px] font-light text-white"
+            className="px-3 h-[15px] rounded-xl text-xs font-light text-white"
             style={{ backgroundColor: statusColor }}
           >
             {detail.status.label}
           </span>
-          <span className="text-xs font-light text-neutral-500">v.{detail.version}</span>
+          
         </div>
         <p className="text-xs font-light text-neutral-600">
           Подано {formatDateTime(detail.detected_at).replace(' ', ' в ')}
@@ -401,7 +564,19 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
           <p className="text-xs text-amber-800">Решение по этой заявке уже принято — доступен только просмотр.</p>
         )}
         {detail.duplicate_of_id != null && (
-          <p className="text-xs text-amber-800">Возможный дубликат заявки № {detail.duplicate_of_id}.</p>
+          <div className="space-y-2 text-sm">
+            <p className="text-amber-800">Возможный дубликат заявки № {detail.duplicate_of_id}.</p>
+            {detail.status.code !== 'done' && detail.merged_into_id == null && (
+              <div className="flex flex-wrap items-end gap-2">
+                <label>Номер основной заявки
+                  <input type="number" min="1" step="1" value={mainId} onChange={(e) => setMainId(e.target.value)}
+                    className="block rounded border px-2 py-1" disabled={isSubmitting} />
+                </label>
+                <button type="button" disabled={isSubmitting || !mainId} onClick={merge}
+                  className="rounded bg-red-700 px-3 py-1 text-white disabled:opacity-50">Объединить</button>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -409,14 +584,21 @@ function RequestCard({ detail, events, onDecided, onConflict, onError }: Request
         <div className="md:col-span-5 flex flex-col gap-[7.5px]">
           <div className="text-sm text-neutral-800">Фото дефекта</div>
           {/* Ссылки на фото подписаны и живут 15 минут — не кэшируем */}
-          <div className="h-[224px] rounded-xl border border-neutral-200 bg-neutral-100 overflow-hidden flex items-center justify-center">
+          {/* Фото показывается целиком: горизонтальное — по ширине колонки, вертикальное (с телефона) — по высоте до 420 px */}
+          <div
+            className={`rounded-xl border border-neutral-200 bg-neutral-100 overflow-hidden flex items-center justify-center ${
+              detail.photo_before_url && !photoFailed ? 'min-h-[160px]' : 'h-[224px]'
+            }`}
+          >
             {detail.photo_before_url && !photoFailed ? (
-              <img
-                src={detail.photo_before_url}
-                alt="Фото дефекта"
-                onError={() => setPhotoFailed(true)}
-                className="w-full h-full object-cover"
-              />
+              <a href={detail.photo_before_url} target="_blank" rel="noreferrer" title="Открыть фото полностью" className="block w-full">
+                <img
+                  src={detail.photo_before_url}
+                  alt="Фото дефекта"
+                  onError={() => setPhotoFailed(true)}
+                  className="mx-auto block h-auto max-h-[420px] w-full object-contain"
+                />
+              </a>
             ) : (
               <div className="flex flex-col items-center text-neutral-500 text-center">
                 <ImageOffIcon className="w-10 h-10 mb-2" />
@@ -598,17 +780,16 @@ function FieldSelect({
   return (
     <label className={`flex flex-col gap-1 ${className}`}>
       <span className="text-sm text-neutral-600">{label}</span>
-      <span className="relative block">
-        <select
-          value={value}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
-          className="h-[45px] w-full appearance-none truncate rounded-xl border border-neutral-400 bg-white pl-[15px] pr-8 text-sm text-neutral-800/80 shadow-[0_2px_2px_rgba(0,0,0,0.04)] outline-none focus:border-red-700 disabled:bg-neutral-100"
-        >
-          {children}
-        </select>
-        <Icon name="chevron-down" className="pointer-events-none absolute right-[9px] top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-800" />
-      </span>
+      <Dropdown
+        value={value}
+        disabled={disabled}
+        onChange={onChange}
+        ariaLabel={label}
+        wrapperClassName="relative block w-full"
+        className="h-[45px] rounded-xl border border-neutral-400 bg-white pl-[15px] pr-3 text-sm text-neutral-800/80 shadow-[0_2px_2px_rgba(0,0,0,0.04)] hover:border-neutral-600 disabled:bg-neutral-100"
+      >
+        {children}
+      </Dropdown>
     </label>
   );
 }

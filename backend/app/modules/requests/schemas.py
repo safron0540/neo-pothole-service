@@ -53,8 +53,11 @@ class RequestSummary(BaseModel):
     is_overdue: bool
 
 
+class CitizenRequestSummary(RequestSummary):
+    """Строка списка собственных заявок гражданина."""
+
+
 class CitizenRequestOut(RequestSummary):
-    location: Point
     citizen_comment: str | None
     photo_before_url: str = Field(description="подписанная ссылка, 15 минут")
     photo_after_url: str | None
@@ -79,7 +82,6 @@ class DispatcherRequestSummary(RequestSummary):
 
 
 class DispatcherRequestOut(DispatcherRequestSummary):
-    location: Point
     accuracy_m: float | None
     house_number: str | None
     street_id: int | None
@@ -100,7 +102,6 @@ class DispatcherRequestOut(DispatcherRequestSummary):
 
 
 class ContractorRequestOut(RequestSummary):
-    location: Point
     house_number: str | None
     street_group: StreetGroup | None
     photo_before_url: str

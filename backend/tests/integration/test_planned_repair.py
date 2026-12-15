@@ -126,6 +126,7 @@ def test_list_and_detail(client, session, dispatcher, street):
     assert item["segment"]["type"] == "LineString" and 60.0 <= item["center"]["lat"] <= 60.001
     detail = client.get(f"{API}/planned-repairs/{item['id']}", headers=dispatcher).json()
     assert sorted(r["id"] for r in detail["requests"]) == sorted(pits)
+    assert all(r["location"] == {"lat": 60.0, "lon": 100.005} for r in detail["requests"])
     assert client.get(f"{API}/planned-repairs/{10**12}", headers=dispatcher).status_code == 404
 
 

@@ -12,7 +12,8 @@
 import json
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, text
+from geoalchemy2 import Geometry
+from sqlalchemy import cast, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.statuses import REJECTED
@@ -222,8 +223,9 @@ def get_proposal(session: Session, proposal_id: int) -> PlannedRepairDetail:
     if row is None:
         raise ApiError(404, "not_found", "Предложение не найдено")
     proposal, street, district = row
-    requests = session.scalars(
-        select(Request)
+    point = cast(Request.location, Geometry)
+    requests = session.execute(
+        select(Request, func.ST_Y(point), func.ST_X(point))
         .where(*_counted(street.id, proposal.segment_idx, proposal.counted_since))
         .order_by(Request.detected_at, Request.id)
     )
@@ -235,11 +237,12 @@ def get_proposal(session: Session, proposal_id: int) -> PlannedRepairDetail:
                 status=StatusOut.of(r.status),
                 defect_class=r.defect_class,
                 address=r.address,
+                location=Point(lat=lat, lon=lon),
                 detected_at=r.detected_at,
                 planned_due_at=r.planned_due_at,
                 is_overdue=False,  # отклонённые не бывают просрочены (REQ-062)
             )
-            for r in requests
+            for r, lat, lon in requests
         ],
     )
 

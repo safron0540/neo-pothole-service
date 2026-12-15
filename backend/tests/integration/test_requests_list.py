@@ -147,6 +147,7 @@ def test_paging_and_summary_fields(client, session, dispatcher, district):
     assert page["total"] == 3 and page["limit"] == 2 and len(page["items"]) == 2
     item = page["items"][0]
     assert item["district"]["id"] == district and item["version"] == 1
+    assert item["location"] == {"lat": 60.0, "lon": 100.0}
     assert item["needs_group"] is False and item["status"]["code"] == "on_review"
     assert set(created) >= {i["id"] for i in page["items"]}
 

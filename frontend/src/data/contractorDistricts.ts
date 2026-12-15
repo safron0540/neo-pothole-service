@@ -1,15 +1,11 @@
 import { useCallback, useState } from 'react';
-import { IS_DEMO } from '../api';
 
 // В контракте API v1 у подрядчика нет поля «район» (есть только зона-полигон), поэтому привязка
 // «подрядчик → район» из экранов «Подрядчики и зоны» и «Управление подрядчиками» хранится в браузере.
 // Когда в API появится поле, достаточно заменить load/save на запросы.
-const KEY = 'contractor_districts';
+const KEY = 'api_contractor_districts';
 
 export type ContractorDistricts = Record<number, number>; // id подрядчика → id района
-
-// В демо-режиме показываем готовые привязки, как в макете
-const DEMO_DEFAULT: ContractorDistricts = { 1: 2, 2: 3, 3: 1 };
 
 function load(): ContractorDistricts {
   try {
@@ -18,7 +14,7 @@ function load(): ContractorDistricts {
   } catch {
     /* повреждённое значение — игнорируем */
   }
-  return IS_DEMO ? { ...DEMO_DEFAULT } : {};
+  return {};
 }
 
 export function useContractorDistricts() {

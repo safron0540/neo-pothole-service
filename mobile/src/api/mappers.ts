@@ -1,3 +1,4 @@
+import { absoluteApiUrl } from '../config';
 import type { Report, StatusEvent } from '../types';
 import type { ApiReport, StatusCode } from './types';
 
@@ -30,7 +31,7 @@ export function toReport(raw: ApiReport): Report {
     lng: raw.location?.lon ?? null,
     comment: raw.citizen_comment ?? undefined,
     history: (raw.history ?? []).map(toEvent),
-    photoBeforeUrl: raw.photo_before_url ?? undefined,
-    photoAfterUrl: raw.photo_after_url ?? undefined,
+    photoBeforeUrl: raw.photo_before_url ? absoluteApiUrl(raw.photo_before_url) : undefined,
+    photoAfterUrl: raw.photo_after_url ? absoluteApiUrl(raw.photo_after_url) : undefined,
   };
 }

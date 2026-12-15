@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from geoalchemy2 import Geography, Geometry
-from sqlalchemy import bindparam, case, cast, func, or_, select, text
+from sqlalchemy import case, cast, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,7 @@ from app.modules.requests.models import InternalNote, Request, RequestEvent
 from app.modules.requests.schemas import (
     Applicant,
     CitizenRequestOut,
+    CitizenRequestSummary,
     ClassChange,
     ContractorAssign,
     ContractorRequestOut,
@@ -76,19 +77,6 @@ def location_of(session: Session, request_id: int) -> Point:
     return Point(lat=lat, lon=lon)
 
 
-def locations_of(session: Session, request_ids: list[int]) -> dict[int, Point]:
-    if not request_ids:
-        return {}
-    rows = session.execute(
-        text(
-            "SELECT id, ST_Y(location::geometry), ST_X(location::geometry) "
-            "FROM requests WHERE id IN :ids"
-        ).bindparams(bindparam("ids", expanding=True)),
-        {"ids": request_ids},
-    )
-    return {request_id: Point(lat=lat, lon=lon) for request_id, lat, lon in rows}
-
-
 def after_photo_id(session: Session, request: Request) -> uuid.UUID | None:
     """У слитой заявки фото «после» берётся у основной (docs/architecture.md, 10.4)."""
     if request.merged_into_id is None:
@@ -98,16 +86,13 @@ def after_photo_id(session: Session, request: Request) -> uuid.UUID | None:
     )
 
 
-def summary_fields(
-    session: Session, request: Request, now: datetime, location: Point | None = None
-) -> dict:
+def summary_fields(request: Request, now: datetime) -> dict:
     """Поля строки списка, общие для всех ролей; просрочка считается здесь (не хранится)."""
     return {
         "id": request.id,
         "status": StatusOut.of(request.status),
         "defect_class": request.defect_class,
         "address": request.address,
-        "location": location or location_of(session, request.id),
         "detected_at": request.detected_at,
         "planned_due_at": request.planned_due_at,
         "is_overdue": rules.is_overdue(request.status, request.planned_due_at, now),
@@ -658,20 +643,22 @@ def contractor_requests(
         late = Request.status.in_(rules.OVERDUE_STATUSES) & (Request.planned_due_at < now)
         query = query.where(late if overdue else ~late)
     total = session.scalar(select(func.count()).select_from(query.subquery()))
-    rows = list(
-        session.scalars(
-            query.order_by(
-                (Request.status == DONE).asc(),
-                Request.planned_due_at.asc().nulls_last(),
-                Request.id,
-            )
-            .limit(paging.limit)
-            .offset(paging.offset)
+    point = cast(Request.location, Geometry)
+    rows = session.execute(
+        query.add_columns(func.ST_Y(point), func.ST_X(point))
+        .order_by(
+            (Request.status == DONE).asc(),
+            Request.planned_due_at.asc().nulls_last(),
+            Request.id,
         )
+        .limit(paging.limit)
+        .offset(paging.offset)
     )
-    locations = locations_of(session, [r.id for r in rows])
     return Page(
-        items=[RequestSummary(**summary_fields(session, r, now, locations[r.id])) for r in rows],
+        items=[
+            RequestSummary(**summary_fields(r, now), location=Point(lat=lat, lon=lon))
+            for r, lat, lon in rows
+        ],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -693,7 +680,8 @@ def contractor_card(session: Session, contractor_id: int, request_id: int) -> Co
     """Без данных заявителя и заметок (REQ-061)."""
     request = _own_request(session, contractor_id, request_id)
     return ContractorRequestOut(
-        **summary_fields(session, request, datetime.now(UTC)),
+        **summary_fields(request, datetime.now(UTC)),
+        location=location_of(session, request.id),
         house_number=request.house_number,
         street_group=request.street_group,
         photo_before_url=photo_url(request.before_photo_id),
@@ -734,24 +722,23 @@ def list_requests(
     where = conditions(f, now)
     total = session.scalar(select(func.count()).select_from(Request).where(*where))
     order = PRIORITY_ORDER if sort == "priority" else NEWEST_ORDER
-    rows = list(
-        session.execute(
-            select(Request, District.name, Contractor.name)
-            .outerjoin(District, District.id == Request.district_id)
-            .outerjoin(Contractor, Contractor.id == Request.contractor_id)
-            .where(*where)
-            .order_by(*order)
-            .limit(paging.limit)
-            .offset(paging.offset)
-        )
+    point = cast(Request.location, Geometry)
+    rows = session.execute(
+        select(Request, District.name, Contractor.name, func.ST_Y(point), func.ST_X(point))
+        .outerjoin(District, District.id == Request.district_id)
+        .outerjoin(Contractor, Contractor.id == Request.contractor_id)
+        .where(*where)
+        .order_by(*order)
+        .limit(paging.limit)
+        .offset(paging.offset)
     )
-    locations = locations_of(session, [r.id for r, _, _ in rows])
     return Page(
         items=[
             DispatcherRequestSummary(
-                **dispatcher_summary_fields(session, r, district, contractor, now, locations[r.id])
+                **dispatcher_summary_fields(r, district, contractor, now),
+                location=Point(lat=lat, lon=lon),
             )
-            for r, district, contractor in rows
+            for r, district, contractor, lat, lon in rows
         ],
         total=total,
         limit=paging.limit,
@@ -760,15 +747,10 @@ def list_requests(
 
 
 def dispatcher_summary_fields(
-    session: Session,
-    request: Request,
-    district: str | None,
-    contractor: str | None,
-    now: datetime,
-    location: Point | None = None,
+    request: Request, district: str | None, contractor: str | None, now: datetime
 ) -> dict:
     return {
-        **summary_fields(session, request, now, location),
+        **summary_fields(request, now),
         "street_group": request.street_group,
         "district": Ref(id=request.district_id, name=district) if district else None,
         "contractor": Ref(id=request.contractor_id, name=contractor) if contractor else None,
@@ -807,12 +789,12 @@ def dispatcher_card(session: Session, request_id: int) -> DispatcherRequestOut:
     contractor = ref(session, Contractor, request.contractor_id)
     return DispatcherRequestOut(
         **dispatcher_summary_fields(
-            session,
             request,
             district.name if district else None,
             contractor.name if contractor else None,
             datetime.now(UTC),
         ),
+        location=location_of(session, request.id),
         accuracy_m=request.accuracy_m,
         house_number=request.house_number,
         street_id=request.street_id,
@@ -937,22 +919,28 @@ def create_request(
 # --- Гражданин -------------------------------------------------------------------------
 
 
-def my_requests(session: Session, author_id: int, paging: Pagination) -> Page[RequestSummary]:
+def my_requests(
+    session: Session, author_id: int, paging: Pagination
+) -> Page[CitizenRequestSummary]:
     where = Request.author_id == author_id
     total = session.scalar(select(func.count()).select_from(Request).where(where))
-    rows = list(
-        session.scalars(
-            select(Request)
-            .where(where)
-            .order_by(Request.detected_at.desc(), Request.id.desc())
-            .limit(paging.limit)
-            .offset(paging.offset)
-        )
+    point = cast(Request.location, Geometry)
+    rows = session.execute(
+        select(Request, func.ST_Y(point), func.ST_X(point))
+        .where(where)
+        .order_by(Request.detected_at.desc(), Request.id.desc())
+        .limit(paging.limit)
+        .offset(paging.offset)
     )
-    locations = locations_of(session, [r.id for r in rows])
     now = datetime.now(UTC)
     return Page(
-        items=[RequestSummary(**summary_fields(session, r, now, locations[r.id])) for r in rows],
+        items=[
+            CitizenRequestSummary(
+                **summary_fields(request, now),
+                location=Point(lat=lat, lon=lon),
+            )
+            for request, lat, lon in rows
+        ],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -965,7 +953,8 @@ def citizen_request(session: Session, author_id: int, request_id: int) -> Citize
     if request is None or request.author_id != author_id:
         raise not_found()
     return CitizenRequestOut(
-        **summary_fields(session, request, datetime.now(UTC)),
+        **summary_fields(request, datetime.now(UTC)),
+        location=location_of(session, request.id),
         citizen_comment=request.citizen_comment,
         photo_before_url=photo_url(request.before_photo_id),
         photo_after_url=photo_url(after_photo_id(session, request)),

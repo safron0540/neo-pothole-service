@@ -53,13 +53,16 @@ services:
       dockerfile: ../infra/nginx/Dockerfile
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       # Фото отдаёт nginx по X-Accel-Redirect после проверки подписи в API
       - photos:/data/photos:ro
       # Кэш тайлов карты переживает перезапуск nginx
       - tiles:/var/cache/nginx/tiles
+      # Демо-стенд мобильного приложения
+      - ./infra/mobile-demo:/usr/share/nginx/html/demo:ro
     ports:
       - "${NGINX_BIND:-127.0.0.1}:${NGINX_PORT:-8080}:80"
 

@@ -190,6 +190,7 @@ def test_req_061_contractor_list_and_overdue(client, session, worker):
     new_request(session, status="on_review", contractor_id=own)  # ещё не решена
     page = call(client, worker["headers"], "GET", "/contractor/requests").json()
     assert [i["id"] for i in page["items"]] == [late, on_time]
+    assert page["items"][0]["location"] == {"lat": 60.0, "lon": 100.0}
     assert page["items"][0]["is_overdue"] is True
     overdue = call(client, worker["headers"], "GET", "/contractor/requests?overdue=true").json()
     assert [i["id"] for i in overdue["items"]] == [late]
