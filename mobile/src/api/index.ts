@@ -4,7 +4,7 @@ import type { Report } from '../types';
 import { request } from './client';
 import { toReport } from './mappers';
 import { saveTokens } from './tokens';
-import type { AnalyzeResult, ApiReport, CreateRequestBody, Page, RegisterBody, TokenPair } from './types';
+import type { AnalyzeResult, ApiReport, CreateRequestBody, MeProfile, Page, RegisterBody, TokenPair } from './types';
 
 export { ApiError, errorMessage } from './errors';
 export { setSessionExpiredHandler } from './client';
@@ -28,7 +28,21 @@ export async function logout(refreshToken: string): Promise<void> {
   await request('/auth/logout', { method: 'POST', body: { refresh_token: refreshToken }, auth: 'optional' });
 }
 
-export const getMe = () => request<Record<string, unknown>>('/me');
+export const getMe = () => request<MeProfile>('/me');
+
+export function registerDeviceToken(fcmToken: string): Promise<void> {
+  return request('/me/device-token', {
+    method: 'PUT',
+    body: { fcm_token: fcmToken, platform: 'android' },
+  });
+}
+
+export function unregisterDeviceToken(fcmToken: string): Promise<void> {
+  return request('/me/device-token', {
+    method: 'DELETE',
+    body: { fcm_token: fcmToken },
+  });
+}
 
 // --- Фото и заявки ----------------------------------------------------------
 /** Шаг 1: проверка фото. Возвращает photo_id для шага 2. */

@@ -96,6 +96,46 @@ def test_v_30_device_token_upsert(client, session, citizen):
     assert owners == [other["id"]]
 
 
+def test_device_token_can_only_be_unlinked_by_its_owner(client, session, citizen):
+    token = "token-to-unlink"
+    register = client.put(
+        f"{API}/me/device-token",
+        json={"fcm_token": token, "platform": "android"},
+        headers=citizen["headers"],
+    )
+    assert register.status_code == 204
+
+    other = {"headers": login(client, add_user(session, "citizen"))}
+    body = {"fcm_token": token}
+    response = client.request(
+        "DELETE", f"{API}/me/device-token", json=body, headers=other["headers"]
+    )
+    assert response.status_code == 204
+    owners = (
+        session.execute(
+            text("SELECT user_id FROM device_tokens WHERE fcm_token = :token"), {"token": token}
+        )
+        .scalars()
+        .all()
+    )
+    assert owners == [citizen["id"]]
+
+    assert (
+        client.request(
+            "DELETE", f"{API}/me/device-token", json=body, headers=citizen["headers"]
+        ).status_code
+        == 204
+    )
+    assert (
+        session.execute(
+            text("SELECT user_id FROM device_tokens WHERE fcm_token = :token"), {"token": token}
+        )
+        .scalars()
+        .all()
+        == []
+    )
+
+
 def test_notifications_only_for_citizen(client, session):
     dispatcher = login(client, add_user(session, "dispatcher"))
     assert client.get(f"{API}/me/notifications", headers=dispatcher).status_code == 403

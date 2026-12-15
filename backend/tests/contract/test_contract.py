@@ -35,6 +35,7 @@ MVP = {
     ("get", "/me/notifications"),
     ("post", "/me/notifications/read"),
     ("put", "/me/device-token"),
+    ("delete", "/me/device-token"),
     ("get", "/requests"),
     ("get", "/requests/{request_id}"),
     ("get", "/requests/{request_id}/events"),

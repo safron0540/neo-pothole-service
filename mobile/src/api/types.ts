@@ -26,6 +26,16 @@ export interface TokenPair {
   contractor_id?: number | null;
 }
 
+export interface MeProfile {
+  id: number;
+  login: string;
+  first_name: string;
+  last_name: string;
+  role: 'citizen' | 'dispatcher' | 'contractor';
+  phone: string | null;
+  contractor_id: number | null;
+}
+
 export interface AnalyzeResult {
   photo_id: string;
   model_unavailable: boolean;
