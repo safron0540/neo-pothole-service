@@ -25,6 +25,11 @@ export const API_URL = resolveApiUrl();
 export const TILE_BASE_URL = API_URL.replace(/\/api\/v1\/?$/, '');
 export const TILE_URL = `${TILE_BASE_URL}/tiles/{z}/{x}/{y}.png`;
 
+export function absoluteApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${TILE_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export const REQUEST_TIMEOUT_MS = 15_000;
 // ML на сервере отвечает до 8 с, поэтому для проверки фото таймаут больше.
 export const ANALYZE_TIMEOUT_MS = 30_000;

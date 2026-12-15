@@ -643,8 +643,10 @@ def contractor_requests(
         late = Request.status.in_(rules.OVERDUE_STATUSES) & (Request.planned_due_at < now)
         query = query.where(late if overdue else ~late)
     total = session.scalar(select(func.count()).select_from(query.subquery()))
-    rows = session.scalars(
-        query.order_by(
+    point = cast(Request.location, Geometry)
+    rows = session.execute(
+        query.add_columns(func.ST_Y(point), func.ST_X(point))
+        .order_by(
             (Request.status == DONE).asc(),
             Request.planned_due_at.asc().nulls_last(),
             Request.id,
@@ -653,7 +655,10 @@ def contractor_requests(
         .offset(paging.offset)
     )
     return Page(
-        items=[RequestSummary(**summary_fields(r, now)) for r in rows],
+        items=[
+            RequestSummary(**summary_fields(r, now), location=Point(lat=lat, lon=lon))
+            for r, lat, lon in rows
+        ],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -717,8 +722,9 @@ def list_requests(
     where = conditions(f, now)
     total = session.scalar(select(func.count()).select_from(Request).where(*where))
     order = PRIORITY_ORDER if sort == "priority" else NEWEST_ORDER
+    point = cast(Request.location, Geometry)
     rows = session.execute(
-        select(Request, District.name, Contractor.name)
+        select(Request, District.name, Contractor.name, func.ST_Y(point), func.ST_X(point))
         .outerjoin(District, District.id == Request.district_id)
         .outerjoin(Contractor, Contractor.id == Request.contractor_id)
         .where(*where)
@@ -728,8 +734,11 @@ def list_requests(
     )
     return Page(
         items=[
-            DispatcherRequestSummary(**dispatcher_summary_fields(r, district, contractor, now))
-            for r, district, contractor in rows
+            DispatcherRequestSummary(
+                **dispatcher_summary_fields(r, district, contractor, now),
+                location=Point(lat=lat, lon=lon),
+            )
+            for r, district, contractor, lat, lon in rows
         ],
         total=total,
         limit=paging.limit,
