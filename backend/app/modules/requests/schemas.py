@@ -101,6 +101,13 @@ class DispatcherRequestOut(DispatcherRequestSummary):
     version: int = Field(description="передаётся в действиях диспетчера; при конфликте 409")
 
 
+class ContractorRequestCounts(BaseModel):
+    total: int
+    in_progress: int
+    overdue: int
+    done: int
+
+
 class ContractorRequestOut(RequestSummary):
     house_number: str | None
     street_group: StreetGroup | None
@@ -115,6 +122,9 @@ class StatusChange(BaseModel):
     version: int
     comment: str | None = Field(None, max_length=2000, description="при отклонении обязателен")
     reject_reason: RejectReason | None = Field(None, description="при отклонении обязательна")
+    defect_class: DefectClass | None = None
+    street_group: StreetGroup | None = None
+    contractor_id: int | None = Field(None, gt=0, description="при принятии заявки")
 
 
 class ClassChange(BaseModel):

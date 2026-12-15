@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas import DefectClass, Ref, StatusCode, StatusOut, UtcDateTime
 
+RepairType = Literal["all", "regular", "planned"]
 GroupBy = Literal["district", "contractor", "street_group"]
 
 
@@ -17,8 +18,11 @@ class ReportKey(BaseModel):
 
 
 class CountRow(BaseModel):
+    contractor_names: list[str]
     key: ReportKey
     total: int
+    planned: int = 0
+    done_with_due: int = 0
     by_status: dict[StatusCode, int]
     done: int
     done_on_time: int = Field(description="выполнено не позже плановой даты [D]")
@@ -27,6 +31,7 @@ class CountRow(BaseModel):
 
 class CountReport(BaseModel):
     group_by: GroupBy
+    citizen_requests: int
     rows: list[CountRow]
     total: int
     generated_at: UtcDateTime
@@ -35,6 +40,7 @@ class CountReport(BaseModel):
 class AvgTimeRow(BaseModel):
     key: ReportKey
     done: int
+    total_hours: float
     avg_hours: float | None = Field(description="от обнаружения до выполнения (REQ-068)")
     min_hours: float | None
     max_hours: float | None
@@ -55,6 +61,7 @@ class RatingRow(BaseModel):
     is_active: bool
     done: int
     done_on_time: int
+    done_late: int
     on_time_share: float | None = Field(description="доля выполненных в срок, 0…1")
     in_progress: int
     overdue_now: int = Field(description="сейчас в работе и срок прошёл")
@@ -66,6 +73,7 @@ class HistoryRow(BaseModel):
     """Заявка в истории подрядчика (REQ-065)."""
 
     id: int
+    repair_type: Literal["regular", "planned"]
     status: StatusOut
     defect_class: DefectClass
     address: str | None

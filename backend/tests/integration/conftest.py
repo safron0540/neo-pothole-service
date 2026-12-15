@@ -128,8 +128,9 @@ def point_near(session, fraction: float, meters: float, azimuth_deg: float = 0) 
 def add_building(session, lat, lon, number="7") -> None:
     session.execute(
         text(
-            "INSERT INTO buildings (osm_type, osm_id, house_number, geom)"
-            " VALUES ('n', :id, :num, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography)"
+            "INSERT INTO buildings (osm_type, osm_id, house_number, street_name, geom)"
+            " VALUES ('n', :id, :num, 'улица Тестовая',"
+            " ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography)"
         ),
         {"id": uuid.uuid4().int % 10**12, "num": number, "lat": lat, "lon": lon},
     )

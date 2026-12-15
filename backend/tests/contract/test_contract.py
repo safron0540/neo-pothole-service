@@ -68,6 +68,7 @@ MVP = {
     ("get", "/users"),
     ("post", "/users"),
     ("patch", "/users/{user_id}"),
+    ("delete", "/users/{user_id}"),
     ("post", "/users/{user_id}/reset-password"),
 }
 # Фото по подписанной ссылке: подпись заменяет токен

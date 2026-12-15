@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://app:app@127.0.0.1:5432/potholes"
 
     jwt_secret: str = DEV_JWT_SECRET
-    jwt_access_minutes: int = 30
+    jwt_access_minutes: int = 300
     jwt_refresh_days: int = 14
     # Версия текста согласий на ПДн и геолокацию, которую принимает гражданин (БЗ-4)
     consent_version: str = "1.0"

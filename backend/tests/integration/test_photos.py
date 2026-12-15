@@ -99,3 +99,9 @@ def test_photo_behind_nginx_by_x_accel(client, citizen, monkeypatch, photos_dir)
     assert (
         accel.startswith("/_photos/") and (photos_dir / accel.removeprefix("/_photos/")).is_file()
     )
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG"])
+def test_uniform_photo_not_sent_for_prediction(client, citizen, monkeypatch, fmt):
+    monkeypatch.setattr(service.ml_client, "predict", lambda *a: pytest.fail("unexpected ML call"))
+    assert analyze(client, citizen, image_bytes(fmt=fmt, blank=True)).status_code == 422

@@ -61,6 +61,28 @@ def district_polygons(conn: Connection, data: dict) -> dict[str, str]:
     return result
 
 
+def store_district_boundaries(conn: Connection, data: dict) -> None:
+    """Сохраняет независимые районы, исключая небольшие наложения из OSM."""
+    polygons = district_polygons(conn, data)
+    missing = [name for name in DISTRICTS if name not in polygons]
+    if missing:
+        raise SystemExit(f"В ответе OSM нет границ: {', '.join(missing)}")
+    used = []
+    ordered = [name for districts in ZONES.values() for name in districts]
+    for name in ordered:
+        conn.execute(
+            text(
+                "UPDATE districts SET boundary = ST_Multi(ST_CollectionExtract(ST_MakeValid("
+                "CASE WHEN prior IS NULL THEN g ELSE ST_Difference(g, prior) END),3))"
+                " FROM (SELECT ST_Union(ST_GeomFromEWKT(z)) AS prior"
+                " FROM unnest(CAST(:used AS text[])) AS z) s,"
+                " (SELECT ST_GeomFromEWKT(:polygon) AS g) p WHERE name = :name"
+            ),
+            {"name": name, "polygon": polygons[name], "used": used},
+        )
+        used.append(polygons[name])
+
+
 def load(conn: Connection, data: dict) -> list[str]:
     """Записывает зоны подрядчиков; возвращает строки отчёта «подрядчик: районы»."""
     polygons = district_polygons(conn, data)
@@ -103,14 +125,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--file", help="ответ Overpass из файла (без сети)")
     parser.add_argument("--save", help="сохранить ответ Overpass в файл")
+    parser.add_argument(
+        "--boundaries-only", action="store_true", help="обновить только границы районов"
+    )
     args = parser.parse_args()
     data = overpass.load_json(args.file) if args.file else overpass.query(build_query())
     if args.save:
         overpass.save_json(data, args.save)
     with engine.begin() as conn:
-        for line in load(conn, data):
-            print(line)
-    print("Готово: зоны подрядчиков идут по границам районов")
+        store_district_boundaries(conn, data)
+        if not args.boundaries_only:
+            for line in load(conn, data):
+                print(line)
+    print("Границы районов сохранены")
 
 
 if __name__ == "__main__":

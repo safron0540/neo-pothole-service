@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.requests.schemas import RequestSummary
 from app.schemas import GeoLineString, Point, Ref, StreetGroup, UtcDateTime
@@ -23,19 +23,28 @@ class PlannedRepairOut(BaseModel):
     center: Point
     pits_count: int = Field(description="отклонённых малых ям с причиной small_pit (В-15)")
     threshold: int = Field(description="порог группы: открыто, если ям больше порога")
+    due_at: UtcDateTime | None = None
+    photo_after_url: str | None = None
+    completed_pits: int | None = None
     status: ProposalStatus
     decided_at: UtcDateTime | None = Field(description="когда диспетчер принял решение")
+    contractor: Ref | None = None
     decision_comment: str | None
     created_at: UtcDateTime
     updated_at: UtcDateTime
 
 
 class PlannedRepairDetail(PlannedRepairOut):
+    suggested_contractor_id: int | None = Field(
+        None, description="Подрядчик по центру участка, пока диспетчер не подтвердил назначение"
+    )
     requests: list[RequestSummary] = Field(description="заявки, из которых сложилось предложение")
 
 
 class DecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     decision: Decision = Field(
-        description="plan и spot — из open; done — из planned. Иначе 409 invalid_transition"
+        description="plan — передать открытый участок подрядчику, done — завершить ремонт"
     )
     comment: str | None = Field(None, max_length=1000)
+    contractor_id: int | None = Field(None, gt=0)

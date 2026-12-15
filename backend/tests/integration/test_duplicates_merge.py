@@ -129,3 +129,25 @@ def test_merge_only_dispatcher(client, session):
     main, duplicate = new(session), new(session)
     headers = login(client, add_user(session, "contractor"))
     assert merge(client, headers, duplicate, main).status_code == 403
+
+
+def test_class_rechecks_duplicate_and_clears_old_hint(client, session, dispatcher):
+    target = new(session)
+    other = new(session, defect_class="small")
+    child = new(session, defect_class="small", duplicate_of_id=other)
+    changed = client.patch(
+        f"{API}/requests/{other}/class",
+        headers=dispatcher,
+        json={"defect_class": "big", "version": 1},
+    )
+    assert changed.status_code == 200
+    assert row(session, other).duplicate_of_id == target
+    assert row(session, child).duplicate_of_id is None
+    response = client.patch(
+        f"{API}/requests/{target}/status",
+        headers=dispatcher,
+        json={"to": "rejected", "version": 1, "comment": "Ошибка", "reject_reason": "other"},
+    )
+    assert response.status_code == 200
+    assert row(session, other).duplicate_of_id is None
+    assert merge(client, dispatcher, other, target, 3).status_code == 409

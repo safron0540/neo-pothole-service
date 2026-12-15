@@ -22,6 +22,8 @@ def cleanup(session: Session, photos_dir: str, now: datetime) -> dict[str, int]:
                 "DELETE FROM photos p WHERE p.created_at < :before"
                 " AND NOT EXISTS (SELECT 1 FROM requests r"
                 "   WHERE r.before_photo_id = p.id OR r.after_photo_id = p.id)"
+                " AND NOT EXISTS (SELECT 1 FROM planned_repair_proposals pr"
+                " WHERE pr.after_photo_id = p.id)"
                 " RETURNING p.path"
             ),
             {"before": now - ORPHAN_AGE},

@@ -112,6 +112,21 @@ def test_uc_05_group_then_accept(client, session, dispatcher):
     assert accepted.status_code == 200 and accepted.json()["status"]["code"] == "accepted"
 
 
+def test_dispatcher_save_rolls_back_partial_card_edits(client, session, dispatcher):
+    request_id = new_request(session, defect_class="small", street_group=None, planned_due_at=None)
+    contractor = add_contractor(session)
+    session.commit()
+    route = f"/requests/{request_id}/status"
+    decision = {"to": "accepted", "version": 1, "defect_class": "big", "street_group": "Г"}
+    rejected = call(client, dispatcher, "PATCH", route, json={**decision, "contractor_id": 10**12})
+    assert rejected.status_code == 422
+    card = call(client, dispatcher, "GET", f"/requests/{request_id}").json()
+    assert (card["version"], card["defect_class"], card["street_group"]) == (1, "small", None)
+    saved = call(client, dispatcher, "PATCH", route, json={**decision, "contractor_id": contractor})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["status"]["code"] == "in_progress"
+
+
 def test_req_058_assign_contractor_moves_accepted_to_work(client, session, dispatcher):
     request_id = new_request(session, status="accepted")
     contractor_id = add_contractor(session)

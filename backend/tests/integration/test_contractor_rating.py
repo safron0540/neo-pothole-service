@@ -121,6 +121,46 @@ def test_req_065_contractor_history(client, session, dispatcher, district):
     assert client.get(f"{API}/contractors/{10**12}/history", headers=dispatcher).status_code == 404
 
 
+def test_contractors_use_same_completion_period_for_rating_and_history(
+    client, session, dispatcher, district
+):
+    contractor = add_contractor(session)
+    done = finished(session, district, contractor, hours=30, due_in=72, work_hours=10)
+    add_request(
+        session,
+        60.0,
+        100.0,
+        contractor_id=contractor,
+        district_id=district,
+        status="in_progress",
+        street_group="Б",
+        planned_due_at=NOW + timedelta(hours=5),
+    )
+    params = {
+        "completed_from": NOW.isoformat(),
+        "completed_to": (NOW + timedelta(hours=1)).isoformat(),
+    }
+    history = client.get(
+        f"{API}/contractors/{contractor}/history", params=params, headers=dispatcher
+    ).json()
+    assert history["total"] == 1 and history["items"][0]["id"] == done
+    rows = client.get(f"{API}/contractors/rating", params=params, headers=dispatcher).json()
+    row = next(r for r in rows if r["contractor"]["id"] == contractor)
+    assert row["done"] == 1 and row["in_progress"] == 1
+    assert row["done_late"] == 0
+    excluded = {
+        **params,
+        "completed_from": (NOW - timedelta(hours=1)).isoformat(),
+        "completed_to": NOW.isoformat(),
+    }
+    assert (
+        client.get(
+            f"{API}/contractors/{contractor}/history", params=excluded, headers=dispatcher
+        ).json()["total"]
+        == 0
+    )
+
+
 def test_rating_only_for_dispatcher(client, session):
     headers = login(client, add_user(session, "contractor"))
     assert client.get(f"{API}/contractors/rating", headers=headers).status_code == 403
