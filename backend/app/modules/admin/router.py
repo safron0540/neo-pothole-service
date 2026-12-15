@@ -9,12 +9,15 @@ from app.deps import DbSession, DispatcherUser, Paging
 from app.errors import ERROR_RESPONSES
 from app.modules.admin import service
 from app.modules.admin.schemas import (
+    ContractorDistricts,
     ContractorIn,
     ContractorOut,
     ContractorUpdate,
     DistrictIn,
     DistrictOut,
     PasswordReset,
+    StreetCatalogDetail,
+    StreetCatalogRow,
     StreetGroupOut,
     StreetGroupUpdate,
     StreetIn,
@@ -83,7 +86,43 @@ def update_street_group(
 # --- Улицы ----------------------------------------------------------------------------
 
 
-@router.get("/streets", response_model=Page[StreetOut], summary="Улицы")
+@router.get("/street-catalog", response_model=Page[StreetCatalogRow], summary="Справочник улиц")
+def list_street_catalog(
+    user: DispatcherUser,
+    session: DbSession,
+    paging: Paging,
+    q: str | None = None,
+    unnamed: bool = False,
+    district_id: int | None = None,
+    missing_district: bool = False,
+    street_group: StreetGroup | None = None,
+) -> Page[StreetCatalogRow]:
+    return service.list_street_catalog(
+        session, paging, q, unnamed, district_id, missing_district, street_group
+    )
+
+
+@router.get(
+    "/street-catalog/{street_id}", response_model=StreetCatalogDetail, summary="Части улицы"
+)
+def street_catalog_detail(
+    street_id: int, user: DispatcherUser, session: DbSession
+) -> StreetCatalogDetail:
+    return service.street_catalog_detail(session, street_id)
+
+
+@router.patch(
+    "/street-catalog/{street_id}",
+    response_model=StreetCatalogDetail,
+    summary="Изменить улицу целиком",
+)
+def update_street_catalog(
+    street_id: int, body: StreetUpdate, user: DispatcherUser, session: DbSession
+) -> StreetCatalogDetail:
+    return service.update_street_catalog(session, street_id, body)
+
+
+@router.get("/streets", response_model=Page[StreetOut], summary="Фрагменты улиц")
 def list_streets(
     user: DispatcherUser,
     session: DbSession,
@@ -144,6 +183,17 @@ def create_contractor(
     return service.create_contractor(session, body)
 
 
+@router.put(
+    "/contractor-districts",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Сохранить распределение районов между подрядчиками",
+)
+def update_contractor_districts(
+    body: list[ContractorDistricts], user: DispatcherUser, session: DbSession
+) -> None:
+    service.update_contractor_districts(session, body)
+
+
 @router.patch(
     "/contractors/{contractor_id}", response_model=ContractorOut, summary="Изменить подрядчика"
 )
@@ -174,8 +224,9 @@ def list_users(
     paging: Paging,
     role: Role | None = None,
     is_active: bool | None = None,
+    staff_only: bool = False,
 ) -> Page[UserOut]:
-    return service.list_users(session, paging, role, is_active)
+    return service.list_users(session, paging, role, is_active, staff_only)
 
 
 @router.post(
@@ -194,7 +245,15 @@ def update_user(
     user_id: int, body: UserUpdate, user: DispatcherUser, session: DbSession
 ) -> UserOut:
     """При отключении отзываются все refresh-токены пользователя."""
-    return service.update_user(session, user_id, body)
+    return service.update_user(session, user_id, body, user.id)
+
+
+@router.delete(
+    "/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Удалить сотрудника"
+)
+def delete_user(user_id: int, user: DispatcherUser, session: DbSession) -> None:
+    """Сохраняет авторство в истории. Себя и последнего активного диспетчера удалить нельзя."""
+    service.delete_user(session, user_id, user.id)
 
 
 @router.post(

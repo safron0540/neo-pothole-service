@@ -95,3 +95,50 @@ def test_req_044_duplicate_points_to_original(session):
 def test_req_040_deadline_from_table(session):
     assert geo.deadline_hours(session, "А") == 24
     assert geo.deadline_hours(session, None) is None
+
+
+def test_ignore_wrong_street_house(session):
+    from sqlalchemy import text
+
+    add_street(session)
+    point = point_near(session, 0.5, 1)
+    add_building(session, *point)
+    session.execute(text("UPDATE buildings SET street_name='Другая улица'"))
+    assert geo.match_address(session, *point).house_number is None
+
+
+def test_connected_lines_share_first_hundred_metres(session):
+    from sqlalchemy import text
+
+    from app.modules.planned_repair.service import recalc_segment
+    from scripts.reindex_geo import rebuild_routes
+
+    first, second = add_street(session, group="А"), add_street(session, group="А")
+    for key, line in [(first, "85 56.5,85.0006 56.5"), (second, "85.0012 56.5,85.0006 56.5")]:
+        session.execute(
+            text("UPDATE streets SET geom=ST_GeogFromText(:line) WHERE id=:key"),
+            {"key": key, "line": f"SRID=4326;LINESTRING({line})"},
+        )
+    assert set(rebuild_routes(session)) == {first, second}
+    assert rebuild_routes(session) == []
+    for x in (85.0003, 85.0007, 85.001):
+        m = geo.match_address(session, 56.5, x)
+        assert m.segment_idx == 0
+        add_request(
+            session,
+            56.5,
+            x,
+            street_id=m.street_id,
+            segment_idx=m.segment_idx,
+            status="rejected",
+            reject_reason="small_pit",
+            defect_class="small",
+        )
+    recalc_segment(session, second, 0)
+    assert (
+        session.scalar(
+            text("SELECT pits_count FROM planned_repair_proposals WHERE street_id=:id"),
+            {"id": first},
+        )
+        == 3
+    )

@@ -51,14 +51,16 @@ def load(conn: Connection, data: dict) -> int:
             continue
         conn.execute(
             text(
-                "INSERT INTO buildings (osm_type, osm_id, house_number, geom)"
-                " VALUES (:t, :id, :n, ST_PointOnSurface(ST_GeomFromEWKT(:g))::geography)"
+                "INSERT INTO buildings (osm_type, osm_id, house_number, street_name, geom)"
+                " VALUES (:t, :id, :n, :street, ST_PointOnSurface(ST_GeomFromEWKT(:g))::geography)"
                 " ON CONFLICT (osm_type, osm_id) DO UPDATE"
-                " SET house_number = EXCLUDED.house_number, geom = EXCLUDED.geom"
+                " SET street_name=EXCLUDED.street_name,"
+                " house_number = EXCLUDED.house_number, geom = EXCLUDED.geom"
             ),
             {
                 "t": OSM_TYPES[element["type"]],
                 "id": element["id"],
+                "street": element["tags"].get("addr:street"),
                 "n": house_number[:20],
                 "g": ewkt,
             },

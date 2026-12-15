@@ -91,6 +91,56 @@ def test_req_073_street_crud_and_filters(client, session, dispatcher):
     assert cleared["street_group"] is None and cleared["name"] == "улица Новая"
 
 
+def test_catalog_groups_nearby_ways_before_pagination(client, session, dispatcher):
+    label = name()
+    district = client.post(f"{API}/districts", json={"name": name()}, headers=dispatcher).json()
+    ids = []
+    for coordinates in (
+        [[85.0658, 56.4281], [85.0684, 56.4279]],
+        [[85.0627, 56.4284], [85.0643, 56.4282]],
+        [[85.15, 56.50], [85.155, 56.50]],
+    ):
+        created = client.post(
+            f"{API}/streets",
+            headers=dispatcher,
+            json={
+                "name": label,
+                "district_id": district["id"],
+                "street_group": "Б",
+                "geometry": {"type": "LineString", "coordinates": coordinates},
+            },
+        )
+        assert created.status_code == 201, created.text
+        ids.append(created.json()["id"])
+    first = client.get(
+        f"{API}/street-catalog", params={"q": label.lower(), "limit": 1}, headers=dispatcher
+    ).json()
+    assert first["total"] == 2
+    assert first["items"][0]["id"] == ids[0] and first["items"][0]["part_count"] == 2
+    second = client.get(
+        f"{API}/street-catalog",
+        params={"q": label, "limit": 1, "offset": 1},
+        headers=dispatcher,
+    ).json()
+    assert [row["id"] for row in second["items"]] == [ids[2]]
+    changed = client.patch(
+        f"{API}/street-catalog/{ids[0]}", json={"street_group": "Е"}, headers=dispatcher
+    )
+    for group, expected_id in [("Е", ids[0]), ("Б", ids[2])]:
+        result = client.get(
+            f"{API}/street-catalog",
+            params={"q": label, "district_id": district["id"], "street_group": group},
+            headers=dispatcher,
+        ).json()
+        assert result["total"] == 1
+        assert result["items"][0]["id"] == expected_id
+    assert changed.status_code == 200, changed.text
+    assert [(p["id"], p["street_group"]) for p in changed.json()["parts"]] == [
+        (ids[0], "Е"),
+        (ids[1], "Е"),
+    ]
+
+
 def test_street_with_unknown_district_or_bad_line(client, dispatcher):
     body = {"name": "x", "street_group": None, "district_id": 10**12, "geometry": LINE}
     assert client.post(f"{API}/streets", json=body, headers=dispatcher).status_code == 422
@@ -150,3 +200,19 @@ def test_references_only_for_dispatcher(client, session):
     headers = login(client, add_user(session, "contractor"))
     for path in ("/districts", "/street-groups", "/streets", "/contractors"):
         assert client.get(f"{API}{path}", headers=headers).status_code == 403
+
+
+def test_missing_district_filter(client, session, dispatcher):
+    from sqlalchemy import text
+
+    from tests.integration.conftest import add_street
+
+    key = add_street(session, name="Граница")
+    add_street(session, name="Граница")
+    add_street(session, name="Соседняя")
+    session.execute(text("UPDATE streets SET district_id=NULL WHERE id=:key"), {"key": key})
+    response = client.get("/api/v1/street-catalog?missing_district=true", headers=dispatcher)
+    assert response.status_code == 200
+    rows = response.json()["items"]
+    assert len(rows) == 1 and rows[0]["part_count"] == 2
+    assert rows[0]["has_missing_district"] and len(rows[0]["district_ids"]) == 1

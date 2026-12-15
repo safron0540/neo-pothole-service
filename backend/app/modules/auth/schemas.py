@@ -7,9 +7,10 @@ from app.schemas import Role
 
 class CitizenRegister(BaseModel):
     email: str = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    password: str = Field(min_length=8, description="≥ 8 символов, буквы разных регистров и цифры")
+    password: str = Field(min_length=9, description="От 9 символов, латинские буквы и цифры")
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
+    patronymic: str | None = Field(None, max_length=100)
     phone: str = Field(pattern=r"^\+?[0-9 ()-]{10,20}$", description="приводится к E.164")
     consent_pd: bool = Field(description="согласие на обработку ПДн; без него 422")
     consent_geo: bool = Field(description="согласие на геолокацию; без него 422")
@@ -25,7 +26,7 @@ class RefreshRequest(BaseModel):
 
 
 class TokenPair(BaseModel):
-    access_token: str = Field(description="30 минут")
+    access_token: str = Field(description="5 часов по умолчанию")
     refresh_token: str = Field(description="14 дней, при обновлении выдаётся новый")
     token_type: str = "bearer"
     role: Role
@@ -39,4 +40,6 @@ class MeOut(BaseModel):
     last_name: str
     role: Role
     phone: str | None = Field(None, description="только у гражданина")
+    patronymic: str | None = None
+    contractor_name: str | None = None
     contractor_id: int | None = None

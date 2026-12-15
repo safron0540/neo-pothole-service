@@ -82,6 +82,13 @@ def test_req_043_accept_with_contractor_goes_in_progress(client, session, dispat
     assert list(actors) == [False, True]  # второй переход сделала система
 
 
+def test_accept_with_group_but_missing_deadline(client, session, dispatcher):
+    request_id = new_request(session, planned_due_at=None, street_group="А")
+    response = patch(client, dispatcher, request_id, "accepted")
+    assert response.status_code == 200, response.text
+    assert response.json()["planned_due_at"] is not None
+
+
 def test_v_3_accept_without_group_is_409(client, session, dispatcher):
     request_id = new_request(session, planned_due_at=None, street_group=None)
     response = patch(client, dispatcher, request_id, "accepted")

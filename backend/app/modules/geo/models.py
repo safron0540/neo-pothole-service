@@ -4,7 +4,7 @@
 geography (SRID 4326), поэтому расстояния в запросах сразу в метрах.
 """
 
-from geoalchemy2 import Geography
+from geoalchemy2 import Geography, Geometry
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -14,7 +14,9 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
+    false,
     true,
 )
 from sqlalchemy.dialects.postgresql import CHAR
@@ -30,6 +32,7 @@ class District(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
+    boundary = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=False))
 
 
 class StreetGroup(Base):
@@ -55,10 +58,14 @@ class Street(Base):
     name: Mapped[str] = mapped_column(String(200))
     # Пусто у улицы, добавленной вручную; по нему повторная загрузка обновляет строку
     osm_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    district_manual: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    catalog_edited: Mapped[bool] = mapped_column(Boolean, server_default=false())
     street_group: Mapped[str | None] = mapped_column(
         CHAR(1), ForeignKey("street_groups.code", ondelete="RESTRICT")
     )
-    district_id: Mapped[int] = mapped_column(
+    route_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("streets.id"), index=True)
+    route_geom = mapped_column(Geometry("LINESTRING", 4326, spatial_index=False), nullable=True)
+    district_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("districts.id", ondelete="RESTRICT")
     )
     geom = mapped_column(Geography("LINESTRING", srid=4326, spatial_index=False), nullable=False)
@@ -77,6 +84,7 @@ class Building(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     osm_type: Mapped[str] = mapped_column(CHAR(1))
     osm_id: Mapped[int] = mapped_column(BigInteger)
+    street_name: Mapped[str | None] = mapped_column(Text)
     house_number: Mapped[str] = mapped_column(String(20))
     geom = mapped_column(Geography("POINT", srid=4326, spatial_index=False), nullable=False)
 
