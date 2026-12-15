@@ -32,7 +32,30 @@ Swagger UI стенда: https://pothole.safronspace.ru/api/docs. Карта и�
 npx eas-cli@latest build --platform android --profile push-qa
 ```
 
-Для проверки серверного service-account ключа выполните в контейнере backend `python -m scripts.check_fcm --project <FIREBASE_PROJECT_ID> --oauth`. Скрипт проверяет совпадение project ID и получение OAuth access token, не выводя токен. Ключ хранится только на сервере в `secrets/firebase.json`; корневая папка `secrets/` исключена из Git.
+### Подготовка backend на стенде (DevOps)
+
+Для Firebase-проекта `neo-pothole-push-qa` передайте service-account JSON на сервер защищённым способом и сохраните его как `/workspace/secrets/firebase.json`. Не добавляйте ключ в Git. Backend работает с UID 1000; файл должен быть ему доступен для чтения, например:
+
+```
+chown 1000:1000 /workspace/secrets/firebase.json
+chmod 600 /workspace/secrets/firebase.json
+```
+
+В `/workspace/.env` добавьте:
+
+```
+FCM_CREDENTIALS_FILE=/run/secrets/firebase.json
+```
+
+`docker-compose.yml` уже монтирует `/workspace/secrets` в backend как `/run/secrets:ro`. После выкладки обновлённого backend пересоздайте контейнер и проверьте доступ к Firebase:
+
+```
+cd /workspace
+docker compose up -d --no-deps --force-recreate backend
+docker compose exec -T backend python -m scripts.check_fcm --project neo-pothole-push-qa --oauth
+```
+
+Автоматический деплой GitHub Actions запускается только после push в `main`; ветку `fix/fcm-staging` нужно слить в `main` либо развернуть отдельно.
 
 ## Что готово
 - Вход, регистрация с проверкой согласий и пароля, карта с цветными маркерами,
