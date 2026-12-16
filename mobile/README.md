@@ -26,6 +26,37 @@ Swagger UI стенда: https://pothole.safronspace.ru/api/docs. Карта и�
 
 Чтобы APK из GitHub Actions мог получать push, добавьте секрет репозитория `GOOGLE_SERVICES_JSON_BASE64`, содержащий Base64 от `google-services.json`. В PowerShell строку можно получить командой `[Convert]::ToBase64String([IO.File]::ReadAllBytes("mobile/google-services.json"))`. Если секрета нет, APK соберётся без FCM-конфигурации и принимать push не сможет.
 
+Для тестовой APK через EAS привяжите проект из папки `mobile` командой `npx eas-cli@latest init`, затем в окружении EAS `preview` добавьте `GOOGLE_SERVICES_JSON` как секретную файловую переменную из `google-services.json`. Профиль `push-qa` собирает APK для внутреннего распространения:
+
+```
+npx eas-cli@latest build --platform android --profile push-qa
+```
+
+### Подготовка backend на стенде (DevOps)
+
+Для Firebase-проекта `neo-pothole-push-qa` передайте service-account JSON на сервер защищённым способом и сохраните его как `/workspace/secrets/firebase.json`. Не добавляйте ключ в Git. Backend работает с UID 1000; файл должен быть ему доступен для чтения, например:
+
+```
+chown 1000:1000 /workspace/secrets/firebase.json
+chmod 600 /workspace/secrets/firebase.json
+```
+
+В `/workspace/.env` добавьте:
+
+```
+FCM_CREDENTIALS_FILE=/run/secrets/firebase.json
+```
+
+`docker-compose.yml` уже монтирует `/workspace/secrets` в backend как `/run/secrets:ro`. После выкладки обновлённого backend пересоздайте контейнер и проверьте доступ к Firebase:
+
+```
+cd /workspace
+docker compose up -d --no-deps --force-recreate backend
+docker compose exec -T backend python -m scripts.check_fcm --project neo-pothole-push-qa --oauth
+```
+
+Автоматический деплой GitHub Actions запускается только после push в `main`; ветку `fix/fcm-staging` нужно слить в `main` либо развернуть отдельно.
+
 ## Что готово
 - Вход, регистрация с проверкой согласий и пароля, карта с цветными маркерами,
   кластерами заявок и выбором заявки из группы, профиль с контактными данными,

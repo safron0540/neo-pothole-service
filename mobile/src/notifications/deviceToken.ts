@@ -71,6 +71,8 @@ export async function registerForPushNotifications(requestPermission: boolean): 
 }
 
 export async function unregisterCurrentDevice(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+
   await syncQueue.catch(() => undefined);
   const knownTokens = await loadKnownTokens();
   for (const token of knownTokens) {

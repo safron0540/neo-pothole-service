@@ -102,7 +102,7 @@ reports.forEach(function (r) {
   markers.addLayer(marker);
 });
 map.addLayer(markers);
-if (data.length) map.fitBounds(markers.getBounds(), { padding: [32, 32], maxZoom: 16 });
+if (reports.length) map.fitBounds(markers.getBounds(), { padding: [32, 32], maxZoom: 16 });
 </script></body></html>`;
 }
 
