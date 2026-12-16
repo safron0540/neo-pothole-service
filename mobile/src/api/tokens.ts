@@ -1,9 +1,10 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-// Токены лежат в защищённом хранилище (Keystore на Android, localStorage в web) и дублируются в памяти.
-const ACCESS_KEY = 'access_token';
-const REFRESH_KEY = 'refresh_token';
+// В веб-демо отдельные ключи не дают перезаписать сессию панели диспетчера
+// на том же origin. В нативном приложении эти имена используются в SecureStore.
+const ACCESS_KEY = Platform.OS === 'web' ? 'mobile_demo_access_token' : 'access_token';
+const REFRESH_KEY = Platform.OS === 'web' ? 'mobile_demo_refresh_token' : 'refresh_token';
 
 export interface Tokens {
   access: string;
