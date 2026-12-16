@@ -28,13 +28,16 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, role: str, contractor_id: int | None, now: datetime) -> str:
+def create_access_token(
+    user_id: int, role: str, contractor_id: int | None, now: datetime, session_id: int
+) -> str:
     settings = get_settings()
     payload = {
         "sub": str(user_id),
         "role": role,
         "cid": contractor_id,
         "type": "access",
+        "sid": session_id,
         "iat": now,
         "exp": now + timedelta(minutes=settings.jwt_access_minutes),
     }

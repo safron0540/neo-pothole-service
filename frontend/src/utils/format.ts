@@ -1,6 +1,15 @@
 // Все даты в интерфейсе показываем по Томску, независимо от часового пояса браузера
 export const TOMSK_TZ = 'Asia/Tomsk';
 
+export function currentReportMonth() {
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: TOMSK_TZ, year: 'numeric', month: '2-digit',
+  }).formatToParts(new Date());
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  return year && month ? year + '-' + month : '';
+}
+
 // Границы месяца для API: от полуночи первого числа до начала следующего месяца.
 export function reportMonthRange(month: string) {
   const start = new Date(`${month}-01T00:00:00Z`);
@@ -60,17 +69,21 @@ function formatHours(h: number): string {
   return h < 48 ? `${h} ч.` : `${Math.floor(h / 24)} дн.`;
 }
 
+/** Для закрытой заявки сравниваем срок только с зафиксированной датой выполнения. */
+export function deadlineBadge(due?: string | null, status?: string, completed?: string | null) {
+  if (!due || status === 'rejected') return null;
+  if (status !== 'done') return remainingInfo(due);
+  if (!completed) return { label: 'Дата выполнения неизвестна', urgent: false };
+  const delay = Date.parse(completed) - Date.parse(due);
+  if (!Number.isFinite(delay)) return null;
+  return delay > 0
+    ? { label: 'Просрочено на ' + formatHM(Math.ceil(delay / 60000)), urgent: true }
+    : { label: 'Выполнено в срок', urgent: false };
+}
+
 // Сколько осталось до планового срока (считается от текущего момента, а не хранится строкой)
-export function remainingInfo(due?: string | null, completedAt?: string | null): { label: string; overdue: boolean; urgent: boolean } {
+export function remainingInfo(due?: string | null): { label: string; overdue: boolean; urgent: boolean } {
   if (!due) return { label: 'Срок по ГОСТ', overdue: false, urgent: false };
-  // undefined — активная заявка, null — завершена, но время выполнения неизвестно.
-  if (completedAt !== undefined) {
-    if (!completedAt) return { label: 'Дата выполнения неизвестна', overdue: false, urgent: false };
-    const delay = Date.parse(completedAt) - Date.parse(due);
-    if (delay <= 0) return { label: 'Выполнено в срок', overdue: false, urgent: false };
-    const minutes = Math.max(1, Math.round(delay / 60000));
-    return { label: `Просрочено на ${formatHM(minutes)}`, overdue: true, urgent: false };
-  }
   const diffH = Math.round((new Date(due).getTime() - Date.now()) / 36e5);
   if (diffH < 0) return { label: `Просрочено на ${formatHours(-diffH)}`, overdue: true, urgent: true };
   return { label: `Осталось ${formatHours(diffH)}`, overdue: false, urgent: diffH < 24 };

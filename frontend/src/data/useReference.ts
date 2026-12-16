@@ -13,22 +13,27 @@ const EMPTY: Reference = { districts: [], streetGroups: [], contractors: [] };
 // Справочники меняются редко — грузим один раз на сессию и делим между страницами
 let cache: Reference | null = null;
 let pending: Promise<Reference> | null = null;
+let revision = 0;
 
 function loadReference(force = false): Promise<Reference> {
   if (cache && !force) return Promise.resolve(cache);
   if (pending) return pending;
+  const version = revision;
   pending = Promise.all([api.getDistricts(), api.getStreetGroups(), api.getContractors()])
     .then(([districts, streetGroups, contractors]) => {
-      cache = { districts, streetGroups, contractors };
-      return cache;
+      const data = { districts, streetGroups, contractors };
+      if (revision === version) cache = data;
+      return data;
     })
     .finally(() => {
-      pending = null;
+      if (revision === version) pending = null;
     });
   return pending;
 }
 
 export function resetReferenceCache() {
+  revision += 1;
+  pending = null;
   cache = null;
 }
 

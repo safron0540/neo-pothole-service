@@ -4,8 +4,8 @@ import { Icon } from './Icon';
 
 import { CloseIcon, LogoutIcon } from './UiIcons';
 interface SidebarProps {
-  activeTab: string;
-  onSelectTab: (tab: string) => void;
+  activeTab: SidebarTab;
+  onSelectTab: (tab: SidebarTab) => void;
   onLogout: () => void;
   /** Узкие экраны (<1024 px): меню — выезжающая панель */
   open?: boolean;
@@ -20,7 +20,13 @@ const MENU = [
   { title: 'Управление подрядчиками', id: 'contractors', iconName: 'nav-contractors' },
   { title: 'Администрирование', id: 'admin', iconName: 'nav-admin' },
   { title: 'Пользователи', id: 'users', iconName: 'nav-users' },
-];
+] as const;
+
+export type SidebarTab = (typeof MENU)[number]['id'];
+
+export function isSidebarTab(value: unknown): value is SidebarTab {
+  return MENU.some((item) => item.id === value);
+}
 
 // Макет «Веб/Треб_панель»: колонка 240 px, #616161; отступы 32 / 16 / 11 / 8; пункты 34 px, радиус 8, зазор 10
 export function Sidebar({ activeTab, onSelectTab, onLogout, open = false, onClose }: SidebarProps) {
@@ -59,13 +65,14 @@ export function Sidebar({ activeTab, onSelectTab, onLogout, open = false, onClos
             return (
               <button
                 key={item.id}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
-                className={`h-[34px] w-full rounded-lg pl-2 pr-1 flex items-center gap-2 text-left text-sm font-normal text-white cursor-pointer transition-colors ${
+                className={`min-h-[34px] w-full rounded-lg py-[5px] pl-2 pr-1 flex items-center gap-2 text-left text-sm font-normal text-white cursor-pointer transition-colors ${
                   isActive ? 'bg-red-700 shadow-[0_4px_4px_rgba(0,0,0,0.15)]' : 'hover:bg-white/10'
                 }`}
               >
                 <Icon name={item.iconName} className="h-6 w-6 shrink-0" />
-                <span className="truncate">{item.title}</span>
+                <span className="min-w-0 whitespace-normal leading-4">{item.title}</span>
               </button>
             );
           })}

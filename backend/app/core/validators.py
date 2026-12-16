@@ -37,6 +37,15 @@ def is_strong_password(value: str) -> bool:
     )
 
 
+def is_citizen_password(value: str) -> bool:
+    return (
+        len(value) >= 9
+        and re.search(r"[a-z]", value) is not None
+        and re.search(r"[A-Z]", value) is not None
+        and re.search(r"[0-9]", value) is not None
+    )
+
+
 def parse_bbox(value: str) -> tuple[float, float, float, float] | None:
     """«запад,юг,восток,север» как у Leaflet toBBoxString(); None — если не прямоугольник."""
     parts = value.split(",")

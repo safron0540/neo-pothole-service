@@ -39,12 +39,12 @@ def test_yard_road_gets_default_group_and_district_by_location(session):
     assert row.district == load_zones.DISTRICTS[2]
 
 
-def test_listed_street_keeps_group_and_district_from_csv(session):
+def test_listed_street_keeps_group_but_uses_polygon(session):
     conn = session.connection()
     road = way(9_000_002, 100.0, highway="primary", name="Тестовая улица")
     load_roads.load(conn, data(road), GROUPS)
     row = street(conn, 9_000_002)
-    assert (row.street_group, row.district) == ("Б", "Советский район")
+    assert (row.street_group, row.district) == ("Б", load_zones.DISTRICTS[0])
 
 
 def test_reload_keeps_group_set_by_dispatcher(session):
@@ -63,3 +63,16 @@ def test_drive_through_is_skipped(session):
     )
     assert count == 0
     assert street(conn, 9_000_004) is None
+
+
+def test_not_assigned_outside_district(session):
+    from app.modules.geo.service import match_address
+
+    conn = session.connection()
+    load_roads.load(conn, data(way(9000100, 101.0, name="Тестовая улица")), GROUPS)
+    assert conn.execute(text("SELECT district_id FROM streets WHERE osm_id=9000100")).one() == (
+        None,
+    )
+    match = match_address(session, 60.005, 101.005)
+    assert match.district_id is None and match.street_id is not None
+    assert match_address(session, 60.005, 100.005).district_id is not None

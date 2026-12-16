@@ -64,10 +64,17 @@ def load(conn: Connection, data: dict, groups: dict[str, dict[str, str]]) -> int
         conn.execute(
             text(
                 "INSERT INTO streets (osm_id, name, street_group, district_id, geom)"
-                " VALUES (:osm_id, :name, :group, :district, ST_GeogFromText(:geom))"
-                " ON CONFLICT (osm_id) DO UPDATE SET name = EXCLUDED.name,"
-                " street_group = EXCLUDED.street_group, district_id = EXCLUDED.district_id,"
-                " geom = EXCLUDED.geom"
+                " VALUES (:osm_id, :name, :group, CASE WHEN EXISTS"
+                " (SELECT FROM districts WHERE boundary IS NOT NULL) THEN"
+                " (SELECT id FROM districts WHERE ST_Covers(boundary,"
+                " ST_LineInterpolatePoint(ST_GeomFromEWKT(:geom),0.5)) ORDER BY id LIMIT 1)"
+                " ELSE :district END, ST_GeogFromText(:geom))"
+                " ON CONFLICT (osm_id) DO UPDATE SET"
+                " name = CASE WHEN streets.catalog_edited THEN streets.name ELSE EXCLUDED.name END,"
+                " street_group = CASE WHEN streets.catalog_edited THEN streets.street_group"
+                " ELSE EXCLUDED.street_group END,"
+                " district_id = CASE WHEN streets.district_manual THEN streets.district_id"
+                " ELSE EXCLUDED.district_id END, geom = EXCLUDED.geom"
             ),
             {
                 "osm_id": way["id"],
