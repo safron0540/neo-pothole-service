@@ -67,12 +67,12 @@ export async function loadTokens(): Promise<Tokens | null> {
 export const getTokens = () => cache;
 
 export async function saveTokens(t: Tokens): Promise<void> {
-  cache = t;
-  loaded = true;
   await Promise.all([
     storageSet(ACCESS_KEY, t.access),
     storageSet(REFRESH_KEY, t.refresh),
   ]);
+  cache = t;
+  loaded = true;
 }
 
 export async function clearTokens(): Promise<void> {

@@ -1,83 +1,64 @@
-import { useState, useMemo, useEffect, type FormEvent } from 'react';
+import { RepairTypeSelect } from '../../components/RepairTypeSelect';
+import type { RepairType } from '../../api/types';
+import { PageHeader } from '../../components/PageHeader';
+import { useState, useEffect, type FormEvent } from 'react';
 import { Pagination } from '../../components/Pagination';
-import { api } from '../../api';
-import type { ContractorIn, ContractorOut, GeoMultiPolygon } from '../../api';
+import { api, IS_DEMO } from '../../api';
+import type { ContractorHistoryRow, ContractorIn, ContractorOut, ContractorRatingRow } from '../../api';
 import { useReference } from '../../data/useReference';
-import { useContractorDistricts } from '../../data/contractorDistricts';
-import { useContractorContacts } from '../../data/useContractorContacts';
-import { shortDistrict } from '../../utils/format';
+import { Dropdown } from '../../components/Dropdown';
+import { currentReportMonth, formatDateTime, reportMonthRange } from '../../utils/format';
 
 import { Icon } from '../../components/Icon';
-import { Dropdown } from '../../components/Dropdown';
 import { CloseIcon } from '../../components/UiIcons';
-// Показатели и история заявок появятся с этапом 2 API (отчёты, рейтинг): пока одинаковые для всех подрядчиков
-const DEMO_STATS = {
-  total: 142,
-  closed: 138,
-  inProgress: 4,
-  onTimePercent: 96.4,
-  onTimeCount: 137,
-  delayedCount: 5,
-  avgTimeHours: 18.4,
-};
-
-interface DemoTask {
-  address: string;
-  assigned: string;
-  duration: string;
-  overdueBy?: string;
-  status: 'Выполнено' | 'В работе';
-}
-
-const DEMO_TASKS: DemoTask[] = [
-  { assigned: '28.04.2025, 14:32', address: 'ул. Вершинина, 24', duration: '14 ч 20 мин', status: 'Выполнено' },
-  { assigned: '26.04.2025, 09:15', address: 'Иркутский тракт, 19', duration: '19 ч 45 мин', status: 'Выполнено' },
-  { assigned: '24.04.2025, 11:50', address: 'ул. Вершинина, 24', duration: '26 ч 10 мин', overdueBy: '+2 ч 10 мин', status: 'В работе' },
-  { assigned: '22.04.2025, 16:00', address: 'ул. Вершинина, 24', duration: '12 ч 10 мин', status: 'В работе' },
-];
-
 const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Неизвестная ошибка');
 
-// Зона вводится как GeoJSON MultiPolygon, координаты [долгота, широта]
-function parseZone(raw: string): { zone: GeoMultiPolygon | null } | { error: string } {
-  if (!raw.trim()) return { zone: null };
-  try {
-    const value = JSON.parse(raw) as Partial<GeoMultiPolygon>;
-    if (value.type !== 'MultiPolygon' || !Array.isArray(value.coordinates)) {
-      return { error: 'Зона должна быть GeoJSON-объектом типа MultiPolygon.' };
-    }
-    return { zone: value as GeoMultiPolygon };
-  } catch {
-    return { error: 'Зона: некорректный JSON.' };
-  }
-}
-
 export default function ContractorsPage() {
-  const { contractors, districts, error: referenceError, reload } = useReference();
+  const { districts, contractors, error: referenceError, reload } = useReference();
 
-  const [period, setPeriod] = useState('Апрель 2025');
+  const [repairType, setRepairType] = useState<RepairType>('all');
+  const [period, setPeriod] = useState(currentReportMonth);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 4;
 
   // Пока подрядчик не выбран, справа подсказка «Выберите подрядчика из списка слева» (как в макете)
   const selected: ContractorOut | null = contractors.find((c) => c.id === selectedId) ?? null;
-  const { assignments } = useContractorDistricts();
-  const contacts = useContractorContacts();
+  const [ratings, setRatings] = useState<ContractorRatingRow[]>([]);
+  const [history, setHistory] = useState<{ items: ContractorHistoryRow[]; total: number } | null>(null);
+  const [ratingError, setRatingError] = useState('');
+  const [historyError, setHistoryError] = useState('');
 
-  // Демо-история: строки повторяются по кругу, номера заявок меняются от страницы к странице
-  const currentTasks = useMemo(
-    () =>
-      DEMO_TASKS.map((task, i) => ({
-        ...task,
-        id: i === 0 && page === 1 ? 'ID' : `№ ЗЯ-2024-${String(908 - (page - 1) * PAGE_SIZE - i * 4).padStart(4, '0')}`,
-      })),
-    [page]
-  );
+  useEffect(() => {
+    if (!period) return;
+    let cancelled = false;
+    const { detected_from, detected_to } = reportMonthRange(period);
+    api.getContractorRating({ repair_type: repairType, completed_from: detected_from, completed_to: detected_to })
+      .then((data) => { if (!cancelled) setRatings(data); })
+      .catch((err) => { if (!cancelled) setRatingError(errorText(err)); });
+    return () => { cancelled = true; };
+  }, [period, repairType]);
+
+  useEffect(() => {
+    if (selectedId == null || !period) return;
+    let cancelled = false;
+    const { detected_from, detected_to } = reportMonthRange(period);
+    api.getContractorHistory(selectedId, {
+      repair_type: repairType, completed_from: detected_from, completed_to: detected_to,
+      limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
+    })
+      .then((data) => { if (!cancelled) setHistory(data); })
+      .catch((err) => { if (!cancelled) setHistoryError(errorText(err)); });
+    return () => { cancelled = true; };
+  }, [selectedId, period, page, repairType]);
+
+  const rating = ratings.find((item) => item.contractor.id === selectedId);
+  const currentTasks = history?.items ?? [];
 
   // ---- Форма подрядчика ----
   const [modal, setModal] = useState(false); // окно «Новый подрядчик»
-  const [form, setForm] = useState({ name: '', phone: '', email: '', zone: '' });
+  const [editing, setEditing] = useState<number | null>(null);
+  const [form, setForm] = useState({ name: '', phone: '', email: '', districtIds: [] as number[] });
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -86,79 +67,135 @@ export default function ContractorsPage() {
     void reload();
   }, [reload]);
 
-  const openModal = () => {
+  const openModal = (contractor?: ContractorOut) => {
+    setEditing(contractor?.id ?? null);
     setFormError(null);
-    setForm({ name: '', phone: '', email: '', zone: '' });
+    setForm(contractor
+      ? { name: contractor.name, phone: contractor.phone, email: contractor.email, districtIds: contractor.district_ids ?? [] }
+      : { name: '', phone: '', email: '', districtIds: [] as number[] });
     setModal(true);
   };
+
+  const current = contractors.find(c => c.id === editing);
+  const transfers = contractors.filter(c => c.id !== editing && c.is_active &&
+    c.district_ids?.some(id => form.districtIds.includes(id)));
+  const transferSummary = transfers.map(c => {
+    const names = districts.filter(d => form.districtIds.includes(d.id) && c.district_ids?.includes(d.id));
+    return names.map(d => d.name).join(', ') + ' — ' + c.name;
+  }).join('\n');
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return setFormError('Введите название организации.');
-    const parsed = parseZone(form.zone);
-    if ('error' in parsed) return setFormError(parsed.error);
+    if (saving) return;
+    const previous = current?.district_ids ?? [];
+    const changed = previous.length !== form.districtIds.length || previous.some(id => !form.districtIds.includes(id));
+    if (changed && transfers.length && !window.confirm(
+      'Передать выбранные районы от следующих подрядчиков?\n' + transferSummary +
+      '\nОстальные районы и исполнители текущих заявок сохранятся.'
+    )) return;
 
     const body: ContractorIn = {
       name: form.name.trim(),
       phone: form.phone.trim(),
       email: form.email.trim(),
-      zone: parsed.zone,
     };
     setSaving(true);
+    setFormError(null);
+    let savedId = editing;
+    let detailsSaved = false;
     try {
-      const created = await api.createContractor(body);
-      setSelectedId(created.id);
+      if (changed) {
+        // Не перезаписываем районы, изменённые другим диспетчером после открытия формы.
+        const latest = await api.getContractors();
+        const affected = current ? [current, ...transfers] : transfers;
+        if (affected.some(c => {
+          const fresh = latest.find(other => other.id === c.id);
+          return !fresh || fresh.is_active !== c.is_active ||
+            JSON.stringify(fresh.district_ids) !== JSON.stringify(c.district_ids);
+        })) {
+          await reload();
+          setFormError('Районы изменились. Откройте форму заново и проверьте выбор.');
+          return;
+        }
+      }
+      if (editing != null) {
+        await api.updateContractor(editing, body);
+      } else {
+        const created = await api.createContractor(body);
+        savedId = created.id;
+        setEditing(created.id);
+        setSelectedId(created.id);
+        setPage(1);
+        setHistory(null);
+        setHistoryError('');
+      }
+      detailsSaved = true;
+      if (changed && savedId !== null) {
+        await api.updateContractorDistricts([
+          ...transfers.map(c => ({
+            contractor_id: c.id,
+            district_ids: (c.district_ids ?? []).filter(id => !form.districtIds.includes(id)),
+          })),
+          { contractor_id: savedId, district_ids: form.districtIds },
+        ]);
+      }
       await reload();
       setModal(false);
     } catch (err) {
-      setFormError(errorText(err)); // например 422: зона пересекается с чужой
+      if (detailsSaved) await reload();
+      setFormError((detailsSaved ? 'Данные организации сохранены. Проверьте районы и повторите сохранение. ' : '') + errorText(err));
     } finally {
       setSaving(false);
     }
   };
 
   const inputClass = 'w-full h-10 px-3 bg-neutral-50 border border-neutral-200 rounded-xl outline-none';
-  const districtName = (c: ContractorOut) =>
-    assignments[c.id] != null ? shortDistrict(districts.find((d) => d.id === assignments[c.id])?.name) : null;
-
   // Макет «Веб/Управ_Общий» и «Веб/Управ_Открытое»: поля 16, заголовок 32 px, колонки 4/8 с зазором 24
   return (
-    <div className="flex-1 flex flex-col h-full overflow-y-auto bg-neutral-100 text-neutral-800 antialiased px-4 pb-4">
-      <div className="border-b border-neutral-200 py-4 sm:py-6 flex flex-wrap items-center justify-between gap-4 sm:gap-6 shrink-0">
-        <div>
-          <h1 className="page-title">Управление подрядчиками</h1>
-          <p className="page-subtitle">
-            Рейтинг эффективности, соблюдение регламентных сроков
-            <br />и история выполнения заявок
-          </p>
+    <div className="flex-1 flex flex-col h-full overflow-y-auto bg-neutral-100 text-neutral-800 antialiased page-inset pb-4">
+      <PageHeader title="Управление подрядчиками" subtitle="Рейтинг подрядчиков, соблюдение сроков и история выполнения работ" />
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pt-4">
+        <label className="flex h-[46px] items-center gap-[13px] rounded-lg bg-white px-4 py-1 shadow-[0_1px_1px_rgba(0,0,0,0.05)]">
+          <Icon name="calendar" className="h-4 w-[15px] shrink-0 text-red-700" />
+          <span className="flex flex-col">
+            <span className="text-xs font-light text-neutral-600">Отчётный период</span>
+            <input
+              type="month"
+              value={period}
+              onChange={(event) => {
+                setPeriod(event.target.value);
+                setPage(1);
+                setRatings([]);
+                setHistory(null);
+                setRatingError('');
+                setHistoryError('');
+              }}
+              aria-label="Отчётный период"
+              className="w-[140px] bg-transparent text-sm leading-5 text-neutral-800"
+            />
+          </span>
+        </label>
+        <div className="w-full sm:w-52">
+          <RepairTypeSelect value={repairType} onChange={value => {
+            if (value === repairType) return;
+            setRepairType(value);
+            setPage(1);
+            setRatings([]);
+            setHistory(null);
+            setRatingError('');
+            setHistoryError('');
+          }} />
         </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            onClick={openModal}
-            className="h-10 rounded-lg bg-white px-4 text-sm font-bold text-neutral-800 shadow-[0_1px_1px_rgba(0,0,0,0.05)] hover:bg-neutral-200 cursor-pointer transition-colors"
-          >
-            + Добавить подрядчика
-          </button>
-          <label className="flex h-[52px] items-center gap-[13px] rounded-lg bg-white px-4 py-2.5 shadow-[0_1px_1px_rgba(0,0,0,0.05)]">
-            <Icon name="calendar" className="h-4 w-[15px] shrink-0 text-red-700" />
-            <span className="flex flex-col">
-              <span className="text-xs font-light text-neutral-600">Отчётный период</span>
-              <Dropdown
-                value={period}
-                onChange={setPeriod}
-                ariaLabel="Отчётный период"
-                wrapperClassName="relative block w-[124px] pt-0.5"
-                className="bg-transparent text-sm leading-5 text-neutral-800"
-              >
-                <option value="Апрель 2025">Апрель 2025</option>
-                <option value="Май 2025">Май 2025</option>
-              </Dropdown>
-            </span>
-          </label>
-        </div>
+        <button
+          onClick={() => openModal()}
+          className="neo-button neo-button-primary ml-auto"
+        >
+          + Добавить подрядчика
+        </button>
       </div>
 
+      {(ratingError || historyError) && <p role="alert" className="mt-4 text-xs text-red-800">{ratingError || historyError}</p>}
       {referenceError && (
         <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
           Не удалось загрузить подрядчиков: {referenceError}
@@ -166,21 +203,20 @@ export default function ContractorsPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 items-start gap-x-6 gap-y-4 py-4">
-        <section className="lg:col-span-4 flex flex-col gap-4">
-          <div className="flex items-center gap-2">
-            <span className="section-label">Подрядные организации</span>
-            <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-800">{contractors.length}</span>
-          </div>
-
+        <section aria-label="Подрядные организации" className="lg:col-span-4">
           <div className="flex flex-col gap-2">
             {contractors.map((c) => {
               const isSelected = selected?.id === c.id;
-              const district = districtName(c);
+              const serviceDistricts = districts.filter((district) => c.district_ids?.includes(district.id))
+                .map((district) => district.name).join(', ');
               return (
                 <div
                   key={c.id}
                   onClick={() => {
+                    if (selectedId === c.id && page === 1) return;
                     setSelectedId(c.id);
+                    setHistory(null);
+                    setHistoryError('');
                     setPage(1);
                   }}
                   className={`flex flex-col gap-3 rounded-xl border bg-white p-4 shadow-[0_1px_1px_rgba(0,0,0,0.05)] cursor-pointer transition-colors ${
@@ -191,7 +227,7 @@ export default function ContractorsPage() {
                     <h3 className="block-title truncate">{c.name}</h3>
                     <div className="flex items-center gap-1 pt-0.5 text-xs text-neutral-600">
                       <Icon name="map-pin" className="h-[13px] w-[9px] shrink-0 text-red-700" />
-                      <span className="truncate">{district ?? 'Район не назначен'}</span>
+                      <span>{serviceDistricts || (c.zone ? 'Зона по карте' : 'Район не назначен')}</span>
                     </div>
                   </div>
 
@@ -241,23 +277,21 @@ export default function ContractorsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-2">
                   <div>
                     <h2 className="text-xl font-bold leading-tight text-neutral-800">{selected.name}</h2>
+                    <div className="mt-1 text-red-700">{selected.phone || '—'}</div>
                   </div>
-                  <div className="text-right text-base leading-6 text-neutral-800">
-                    <div>Контакт подрядчика: {contacts[selected.id] ?? '—'}</div>
-                    <div className="text-red-700">{selected.phone || '—'}</div>
-                  </div>
+                  <button type="button" className="neo-button neo-button-secondary" onClick={() => openModal(selected)}>Редактировать</button>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3">
                   <div className="flex h-44 flex-col justify-between rounded-xl bg-neutral-100 p-4">
                     <div className="flex items-start justify-between text-sm leading-[normal] text-neutral-600">
-                      <span>ВСЕГО ЗАЯВОК ЗА<br />ПЕРИОД</span>
+                      <span>ВЫПОЛНЕНО ЗА МЕСЯЦ<br />И В РАБОТЕ СЕЙЧАС</span>
                       <Icon name="ctr-kpi-requests" className="h-4 w-[15px] text-red-700" />
                     </div>
-                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{DEMO_STATS.total}</div>
+                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{rating ? rating.done + rating.in_progress : '—'}</div>
                     <div className="flex items-center justify-between text-xs text-neutral-600">
-                      <span>{DEMO_STATS.closed} закрыто</span>
-                      <span className="text-red-700">{DEMO_STATS.inProgress} в работе</span>
+                      <span>{rating?.done ?? '—'} закрыто</span>
+                      <span className="text-red-700">{rating?.in_progress ?? '—'} в работе</span>
                     </div>
                   </div>
 
@@ -266,10 +300,11 @@ export default function ContractorsPage() {
                       <span>ДОЛЯ ВЫПОЛНЕННЫХ<br />В СРОК</span>
                       <Icon name="ctr-kpi-on-time" className="h-[18px] w-3 text-red-700" />
                     </div>
-                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{DEMO_STATS.onTimePercent}%</div>
+                    <div className="text-[32px] font-bold leading-[38px] text-neutral-800">{rating?.on_time_share == null ? '—' : `${Math.round(rating.on_time_share * 1000) / 10}%`}</div>
                     <div className="flex items-center justify-between text-xs text-neutral-600">
-                      <span>{DEMO_STATS.onTimeCount} вовремя</span>
-                      <span className="text-red-700">{DEMO_STATS.delayedCount} с задержкой</span>
+                      {rating && rating.done > rating.done_on_time + rating.done_late && <span>{rating.done - rating.done_on_time - rating.done_late} без срока</span>}
+                      <span>{rating?.done_on_time ?? '—'} вовремя</span>
+                      <span className="text-red-700">{rating?.done_late ?? '—'} с задержкой</span>
                     </div>
                   </div>
 
@@ -278,8 +313,8 @@ export default function ContractorsPage() {
                       <span>СРЕДНЕЕ ВРЕМЯ<br />РЕМОНТА</span>
                       <Icon name="ctr-kpi-time" className="h-[13px] w-4 text-red-700" />
                     </div>
-                    <div className="text-2xl font-bold leading-normal text-neutral-800">{DEMO_STATS.avgTimeHours} ч</div>
-                    <div />
+                    <div className="text-2xl font-bold leading-normal text-neutral-800">{rating?.avg_hours == null ? '—' : `${rating.avg_hours} ч`}</div>
+                    <div className="text-xs text-neutral-600">От выявления до завершения</div>
                   </div>
                 </div>
               </div>
@@ -287,50 +322,61 @@ export default function ContractorsPage() {
               <div className="flex flex-col gap-4 rounded-xl bg-white p-6 shadow-[0_1px_1px_rgba(0,0,0,0.05)]">
                 <div className="flex items-center justify-between pb-1">
                   <h3 className="text-lg font-bold leading-6 text-neutral-800">
-                    История заявок
-                    <br />
-                    подрядчика
+                    История работ подрядчика
                   </h3>
-                  <span className="text-sm text-neutral-600">({DEMO_STATS.total} заявки в {period.replace('Апрель', 'Апреле').replace('Май', 'Мае')})</span>
+                  <span className="text-sm text-neutral-600">({history?.total ?? 0} выполнено)</span>
                 </div>
 
                 <div className="overflow-x-auto">
                   <div className="flex min-w-[680px] flex-col gap-2">
-                    <div className="grid grid-cols-10 rounded-lg bg-neutral-100 px-4 py-2 section-label">
-                      <div className="col-span-3">ID и дата назначения</div>
-                      <div className="col-span-3">Адрес дефекта</div>
-                      <div className="col-span-2 text-right">Время работ</div>
-                      <div className="col-span-2 text-right">Статус заявки</div>
+                    <div className="grid grid-cols-[3.5rem_9rem_minmax(0,1fr)_9rem_7rem] rounded-lg bg-neutral-100 px-4 py-2 section-label">
+                      <div>ID</div>
+                      <div>Дата выполнения</div>
+                      <div>Адрес дефекта</div>
+                      <div className="text-right">Время устранения</div>
+                      <div className="text-right">Статус заявки</div>
                     </div>
 
+                    {currentTasks.length === 0 && (
+                      <p className="px-4 py-3 text-sm text-neutral-600">
+                        {history ? 'За выбранный месяц выполненных работ нет.' : historyError ? 'История недоступна.' : !period ? 'Выберите месяц.' : 'Загрузка…'}
+                      </p>
+                    )}
                     {currentTasks.map((task) => {
-                      const overdue = !!task.overdueBy;
+                      const overdue = task.on_time === false;
+                      const norm = task.planned_due_at
+                        ? (Date.parse(task.planned_due_at) - Date.parse(task.detected_at)) / 3600000
+                        : null;
                       return (
                         <div
-                          key={`${page}-${task.assigned}-${task.address}`}
-                          className={`grid grid-cols-10 items-center rounded-xl px-4 py-[14px] shadow-[0_1px_1.5px_rgba(0,0,0,0.02)] ${
+                          key={task.repair_type + task.id + task.detected_at}
+                          className={`grid grid-cols-[3.5rem_9rem_minmax(0,1fr)_9rem_7rem] items-center rounded-xl px-4 py-[14px] shadow-[0_1px_1.5px_rgba(0,0,0,0.02)] ${
                             overdue ? 'bg-[rgba(255,218,214,0.2)]' : 'bg-neutral-100'
                           }`}
                         >
-                          <div className="col-span-3">
-                            <div className={`text-sm leading-5 ${overdue ? 'text-red-700' : 'text-neutral-800'}`}>{task.id}</div>
-                            <div className="text-xs leading-4 text-neutral-600">{task.assigned}</div>
-                          </div>
-                          <div className="col-span-3 flex items-center gap-1.5 pr-2 text-sm text-neutral-800">
+                          <div className="text-sm font-bold">{task.id}</div>
+                          <div className="whitespace-nowrap text-sm">{formatDateTime(task.completed_at)}</div>
+                          <div className="flex min-w-0 items-center gap-1.5 pr-2 text-sm text-neutral-800">
                             <Icon name="map-pin" className="h-[13px] w-[9px] shrink-0 text-red-700" />
-                            <span className="truncate">{task.address}</span>
+                            <div className="min-w-0">
+                              <div className="truncate">{task.address ?? '—'}</div>
+                              {task.repair_type === 'planned' && <div className="text-xs font-bold text-red-700">Плановый ремонт</div>}
+                            </div>
                           </div>
-                          <div className="col-span-2 flex flex-col items-end gap-0.5 pt-0.5">
-                            <span className={`text-sm leading-5 ${overdue ? 'text-red-700' : 'text-neutral-800'}`}>{task.duration}</span>
-                            <span className="text-xs font-bold text-red-700">{overdue ? task.overdueBy : 'Норма: 24 ч'}</span>
+                          <div className="flex flex-col items-end gap-0.5 pt-0.5">
+                            <span className={`text-sm leading-5 ${overdue ? 'text-red-700' : 'text-neutral-800'}`}>{task.hours == null ? '—' : `${task.hours} ч`}</span>
+                            <span className="text-xs text-neutral-600">
+                              {norm == null ? 'Норма не задана' : `Норма ${norm.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ч`}
+                            </span>
+                            {overdue && <span className="text-xs font-bold text-red-700">С нарушением срока</span>}
                           </div>
-                          <div className="col-span-2 flex justify-end">
+                          <div className="flex justify-end">
                             <span
                               className={`flex h-5 w-[90px] items-center justify-center rounded-xl text-xs font-light ${
-                                task.status === 'Выполнено' ? 'bg-[#2E9E4F] text-white' : 'bg-[#F2B705] text-neutral-800'
+                                task.status.code === 'done' ? 'bg-[#2E9E4F] text-white' : 'bg-[#F2B705] text-neutral-800'
                               }`}
                             >
-                              {task.status}
+                              {task.status.label}
                             </span>
                           </div>
                         </div>
@@ -341,9 +387,9 @@ export default function ContractorsPage() {
 
                 <Pagination
                   currentPage={page}
-                  totalItems={DEMO_STATS.total}
+                  totalItems={history?.total ?? 0}
                   pageSize={PAGE_SIZE}
-                  onPageChange={setPage}
+                  onPageChange={(next) => { if (next !== page) { setHistory(null); setHistoryError(''); setPage(next); } }}
                   itemLabel="заявок за выбранный период"
                 />
               </div>
@@ -354,12 +400,12 @@ export default function ContractorsPage() {
 
       {modal && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-lg shadow-2xl border border-neutral-200">
+          <div className="bg-white rounded-3xl p-6 w-full max-h-[95vh] overflow-y-auto max-w-lg shadow-2xl border border-neutral-200">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-neutral-900">
-                Новый подрядчик
+                {editing === null ? 'Новый подрядчик' : 'Редактировать подрядчика'}
               </h3>
-              <button onClick={() => setModal(false)} aria-label="Закрыть" className="p-1 rounded-full hover:bg-neutral-100 text-neutral-400 font-bold">
+              <button disabled={saving} onClick={() => setModal(false)} aria-label="Закрыть" className="neo-button neo-button-secondary neo-button-icon">
                 <CloseIcon className="w-5 h-5" />
               </button>
             </div>
@@ -381,24 +427,38 @@ export default function ContractorsPage() {
               </div>
               <div>
                 <label className="block text-neutral-600 mb-1 font-medium">
-                  Зона (GeoJSON MultiPolygon, координаты [долгота, широта])
+                  Районы обслуживания
                 </label>
-                <textarea
-                  rows={6}
-                  value={form.zone}
-                  onChange={(e) => setForm({ ...form, zone: e.target.value })}
-                  placeholder='{"type":"MultiPolygon","coordinates":[[[[84.94,56.45],[84.97,56.45],[84.97,56.47],[84.94,56.47],[84.94,56.45]]]]}'
-                  className="w-full p-3 font-mono text-xs bg-neutral-50 border border-neutral-200 rounded-xl outline-none"
-                />
+                <Dropdown
+                  multiple
+                  value={form.districtIds.map(String)}
+                  onChange={ids => setForm({ ...form, districtIds: ids.map(Number) })}
+                  placeholder={current?.zone && !current.district_ids?.length ? 'Своя зона · выбрать районы' : 'Выберите районы…'}
+                  ariaLabel="Районы обслуживания"
+                  leading={<Icon name="field-district" className="!h-4 !w-4 text-neutral-600" />}
+                  disabled={saving}
+                  mutedWhenEmpty
+                  wrapperClassName="relative w-full"
+                  className="h-10 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-800"
+                >
+                  {districts.map(d => (
+                    <option key={d.id} value={d.id} disabled={!IS_DEMO && !d.has_boundary}>
+                      {d.name}{!IS_DEMO && !d.has_boundary && ' (нет границы)'}
+                    </option>
+                  ))}
+                </Dropdown>
+                {transferSummary && <p className="mt-2 whitespace-pre-line text-amber-900">
+                  Текущие подрядчики:{'\n'}{transferSummary}
+                </p>}
               </div>
 
               {formError && <div className="text-red-600 font-medium">{formError}</div>}
 
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setModal(false)} className="flex-1 h-10 bg-neutral-100 hover:bg-neutral-200 rounded-xl font-bold cursor-pointer">
+                <button type="button" disabled={saving} onClick={() => setModal(false)} className="neo-button neo-button-secondary flex-1">
                   Отмена
                 </button>
-                <button type="submit" disabled={saving} className="flex-1 h-10 bg-red-700 hover:bg-red-800 text-white rounded-xl font-bold cursor-pointer disabled:opacity-60">
+                <button type="submit" disabled={saving} className="neo-button neo-button-primary flex-1">
                   Сохранить
                 </button>
               </div>

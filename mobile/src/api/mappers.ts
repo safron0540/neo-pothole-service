@@ -1,22 +1,6 @@
-import { API_URL } from '../config';
+import { absoluteApiUrl } from '../config';
 import type { Report, StatusEvent } from '../types';
-import type { StatusCode } from './types';
-
-// ВНИМАНИЕ: в docs/mobile-api.md перечислены не все поля карточки заявки. Имена ниже
-// взяты из описания (status {code,label}, photo_before_url, photo_after_url,
-// citizen_comment, история событий); остальное читается с запасными вариантами.
-// После получения docs/openapi.json сверить и упростить.
-type Raw = Record<string, any>;
-
-const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
-const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-
-function toFullPhotoUrl(path: string | undefined): string | undefined {
-  if (!path) return undefined;
-  if (/^https?:\/\//i.test(path)) return path;
-  const base = API_URL.replace(/\/api\/v1\/?$/, '');
-  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
-}
+import type { ApiReport, StatusCode } from './types';
 
 const statusLabels: Record<StatusCode, Report['status']> = {
   on_review: 'На проверке',
@@ -27,42 +11,27 @@ const statusLabels: Record<StatusCode, Report['status']> = {
   done: 'Выполнено',
 };
 
-function toStatus(code: unknown, label: unknown): Report['status'] {
-  if (typeof label === 'string' && Object.values(statusLabels).includes(label as Report['status'])) {
-    return label as Report['status'];
-  }
-  return typeof code === 'string' && code in statusLabels
-    ? statusLabels[code as StatusCode]
-    : 'На проверке';
+function toEvent(event: NonNullable<ApiReport['history']>[number]): StatusEvent {
+  const to = event.payload.to;
+  const status = typeof to === 'string' && Object.prototype.hasOwnProperty.call(statusLabels, to)
+    ? statusLabels[to as StatusCode]
+    : undefined;
+  const message = status ?? (event.type === 'created' ? 'Заявка создана' : event.type);
+  return { at: event.created_at, text: `${event.actor} — ${message}` };
 }
 
-function toEvent(e: Raw): StatusEvent {
+export function toReport(raw: ApiReport): Report {
   return {
-    at: str(e.at) ?? str(e.created_at) ?? '',
-    text: str(e.text) ?? str(e.message) ?? str(e.comment) ?? str(e.status?.label) ?? '',
-  };
-}
-
-export function toReport(raw: Raw): Report {
-  const status = raw.status ?? {};
-  const loc = raw.location ?? {};
-  const history = Array.isArray(raw.history) ? raw.history : Array.isArray(raw.events) ? raw.events : [];
-  const defectClass = str(raw.defect_class) ?? str(raw.class) ?? str(raw.manual_class);
-  return {
-    id: Number(raw.id ?? raw.number),
-    address: str(raw.address) ?? null,
-    status: toStatus(status.code, status.label),
-    createdAt: str(raw.created_at) ?? str(raw.detected_at) ?? null,
-    defectClass: defectClass === 'big' ? 'Большая' : defectClass === 'small' ? 'Маленькая' : null,
-    lat: num(loc.lat ?? raw.lat),
-    lng: num(loc.lon ?? loc.lng ?? raw.lon ?? raw.lng),
-    comment: str(raw.citizen_comment),
-    history: history.map((e: Raw) => toEvent({
-      ...e,
-      at: e.created_at ?? e.at,
-      text: e.text ?? e.message ?? e.status?.label,
-    })),
-    photoBeforeUrl: toFullPhotoUrl(str(raw.photo_before_url)),
-    photoAfterUrl: toFullPhotoUrl(str(raw.photo_after_url)),
+    id: raw.id,
+    address: raw.address ?? 'Адрес не определён',
+    status: statusLabels[raw.status.code],
+    createdAt: raw.detected_at,
+    defectClass: raw.defect_class === 'big' ? 'Большая' : 'Маленькая',
+    lat: raw.location?.lat ?? null,
+    lng: raw.location?.lon ?? null,
+    comment: raw.citizen_comment ?? undefined,
+    history: (raw.history ?? []).map(toEvent),
+    photoBeforeUrl: raw.photo_before_url ? absoluteApiUrl(raw.photo_before_url) : undefined,
+    photoAfterUrl: raw.photo_after_url ? absoluteApiUrl(raw.photo_after_url) : undefined,
   };
 }

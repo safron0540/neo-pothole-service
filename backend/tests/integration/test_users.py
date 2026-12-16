@@ -68,6 +68,12 @@ def test_rule_6_disable_user_revokes_sessions(client, session, dispatcher):
     worker = add_user(session, "contractor")
     tokens = staff_login(client, worker["login"], PASSWORD).json()
     off = client.patch(f"{API}/users/{worker['id']}", json={"is_active": False}, headers=dispatcher)
+    assert (
+        client.get(
+            f"{API}/me", headers={"Authorization": "Bearer " + tokens["access_token"]}
+        ).status_code
+        == 401
+    )
     assert off.status_code == 200 and off.json()["is_active"] is False
     assert staff_login(client, worker["login"], PASSWORD).status_code == 403
     refresh = client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
@@ -76,12 +82,14 @@ def test_rule_6_disable_user_revokes_sessions(client, session, dispatcher):
 
 def test_update_names_and_contractor(client, session, dispatcher):
     worker = add_user(session, "contractor")
+    previous = login(client, worker)
     other = add_contractor(session)
     changed = client.patch(
         f"{API}/users/{worker['id']}",
         json={"last_name": "Новиков", "contractor_id": other},
         headers=dispatcher,
     ).json()
+    assert client.get(f"{API}/me", headers=previous).status_code == 401
     assert changed["last_name"] == "Новиков" and changed["contractor_id"] == other
     disp = add_user(session, "dispatcher")
     wrong = client.patch(
@@ -99,6 +107,12 @@ def test_reset_password(client, session, dispatcher):
         headers=dispatcher,
     )
     assert response.status_code == 204
+    assert (
+        client.get(
+            f"{API}/me", headers={"Authorization": "Bearer " + old["access_token"]}
+        ).status_code
+        == 401
+    )
     assert staff_login(client, worker["login"], PASSWORD).status_code == 401
     assert staff_login(client, worker["login"], NEW_PASSWORD).status_code == 200
     assert (
@@ -124,3 +138,33 @@ def test_users_only_for_dispatcher(client, session):
     headers = login(client, add_user(session, "contractor"))
     assert client.get(f"{API}/users", headers=headers).status_code == 403
     assert client.post(f"{API}/users", json=body(), headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("role", ["dispatcher", "contractor"])
+def test_remove_staff(client, session, dispatcher, role):
+    worker = add_user(session, role)
+    headers = login(client, worker)
+    url = f"{API}/users/{worker['id']}"
+    assert client.delete(url, headers=dispatcher).status_code == 204
+    assert client.get(f"{API}/me", headers=headers).status_code == 401
+    assert staff_login(client, worker["login"], PASSWORD).status_code == 401
+    assert client.delete(url, headers=dispatcher).status_code == 404
+    assert client.patch(url, json={"is_active": True}, headers=dispatcher).status_code == 404
+    page = client.get(f"{API}/users?staff_only=true&limit=200", headers=dispatcher).json()
+    assert worker["id"] not in [row["id"] for row in page["items"]]
+
+
+def test_protected_accounts(client, session):
+    actor = add_user(session, "dispatcher")
+    headers = login(client, actor)
+    url = f"{API}/users/{actor['id']}"
+    assert client.delete(url, headers=headers).status_code == 409
+    assert client.patch(url, json={"is_active": False}, headers=headers).status_code == 409
+    worker = login(client, add_user(session, "contractor"))
+    assert client.delete(url, headers=worker).status_code == 403
+    citizen = add_user(session, "citizen")
+    assert client.delete(f"{API}/users/{citizen['id']}", headers=headers).status_code == 404
+    other = add_user(session, "dispatcher")
+    assert client.delete(url, headers=headers).json()["code"] == "self_removal"
+    assert client.delete(f"{API}/users/{other['id']}", headers=headers).status_code == 204
+    assert client.get(f"{API}/me", headers=headers).status_code == 200

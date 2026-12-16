@@ -101,6 +101,7 @@ export interface MeOut {
   role: AnyRole;
   phone?: string | null;
   contractor_id?: number | null;
+  contractor_name?: string | null;
 }
 
 // ---------- Заявки (диспетчер) ----------
@@ -174,7 +175,7 @@ export interface RequestsQuery {
   overdue?: boolean;
   detected_from?: string;
   detected_to?: string;
-  sort?: 'priority' | 'detected_at';
+  sort?: 'priority' | 'detected_at' | 'oldest' | 'defect_class' | 'street_group' | 'contractor';
   limit?: number; // 1..200, по умолчанию 50
   offset?: number;
 }
@@ -184,6 +185,9 @@ export interface StatusChange {
   version: number;
   comment?: string | null;
   reject_reason?: RejectReason | null;
+  defect_class?: DefectClass;
+  street_group?: StreetGroupCode;
+  contractor_id?: number;
 }
 
 export interface ClassChange {
@@ -204,6 +208,81 @@ export interface ContractorAssign {
 export interface MergeRequest {
   into_id: number;
   version: number;
+}
+
+export type ReportGroupBy = 'district' | 'contractor' | 'street_group';
+
+export type RepairType = 'all' | 'regular' | 'planned';
+
+export interface ReportQuery {
+  repair_type?: RepairType;
+  detected_from: string;
+  detected_to: string;
+  group_by: ReportGroupBy;
+  district_id?: number;
+  contractor_id?: number;
+  street_group?: StreetGroupCode;
+}
+
+export interface ReportRowKey {
+  id: number | null;
+  name: string;
+}
+
+export interface CountReportRow {
+  planned: number;
+  done_with_due: number;
+  contractor_names: string[];
+  by_status: Record<StatusCode, number>;
+  key: ReportRowKey;
+  total: number;
+  done: number;
+  done_on_time: number;
+  overdue: number;
+}
+
+export interface AvgTimeReportRow {
+  total_hours: number;
+  key: ReportRowKey;
+  done: number;
+  avg_hours: number | null;
+  min_hours: number | null;
+  max_hours: number | null;
+  on_time_share: number | null;
+}
+
+export interface CompletedPeriod {
+  repair_type?: RepairType;
+  completed_from?: string;
+  completed_to?: string;
+}
+
+export interface ContractorRatingRow {
+  place: number;
+  contractor: Ref;
+  is_active: boolean;
+  done: number;
+  done_on_time: number;
+  done_late: number;
+  on_time_share: number | null;
+  in_progress: number;
+  overdue_now: number;
+  avg_hours: number | null;
+  avg_work_hours: number | null;
+}
+
+export interface ContractorHistoryRow extends RequestSummary {
+  repair_type: Exclude<RepairType, 'all'>;
+  completed_at: string | null;
+  on_time: boolean | null;
+  hours: number | null;
+}
+
+export interface ContractorRequestCounts {
+  total: number;
+  in_progress: number;
+  overdue: number;
+  done: number;
 }
 
 // ---------- Карта ----------
@@ -276,8 +355,12 @@ export interface PlannedRepairOut {
   pits_count: number;
   threshold: number;
   status: PlannedRepairStatus;
+  due_at?: string | null;
+  completed_pits?: number | null;
+  photo_after_url?: string | null;
   decided_at: string | null;
   decision_comment: string | null;
+  contractor?: Ref | null;
   created_at: string;
   updated_at: string;
 }
@@ -288,6 +371,7 @@ export type PlannedRepairStatus = 'open' | 'closed' | 'planned' | 'declined' | '
 export type PlannedRepairDecision = 'plan' | 'spot' | 'done';
 
 export interface PlannedRepairDetail extends PlannedRepairOut {
+  suggested_contractor_id: number | null;
   requests: RequestSummary[];
 }
 
@@ -318,6 +402,7 @@ export interface DistrictIn {
 }
 
 export interface DistrictOut {
+  has_boundary?: boolean;
   id: number;
   name: string;
 }
@@ -337,9 +422,22 @@ export interface StreetOut {
   id: number;
   name: string;
   street_group: StreetGroupCode | null;
-  district_id: number;
+  district_id: number | null;
   osm_id: number | null;
   geometry: GeoLineString;
+}
+
+export interface StreetCatalogRow {
+  has_missing_district: boolean;
+  id: number;
+  name: string;
+  district_ids: number[];
+  street_groups: (StreetGroupCode | null)[];
+  part_count: number;
+}
+
+export interface StreetCatalogDetail extends StreetCatalogRow {
+  parts: StreetOut[];
 }
 
 export interface StreetIn {
@@ -355,7 +453,13 @@ export interface StreetUpdate {
   district_id?: number | null;
 }
 
+export interface ContractorDistricts {
+  contractor_id: number;
+  district_ids: number[];
+}
+
 export interface ContractorOut {
+  district_ids?: number[];
   id: number;
   name: string;
   phone: string;

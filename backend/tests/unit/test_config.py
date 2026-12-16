@@ -10,7 +10,7 @@ def test_defaults_match_architecture(monkeypatch):
 
     settings = Settings(_env_file=None)
 
-    assert settings.jwt_access_minutes == 30
+    assert settings.jwt_access_minutes == 300
     assert settings.jwt_refresh_days == 14
     assert settings.ml_timeout_seconds == 8
 

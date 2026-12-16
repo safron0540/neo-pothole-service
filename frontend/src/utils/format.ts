@@ -1,6 +1,31 @@
 // Все даты в интерфейсе показываем по Томску, независимо от часового пояса браузера
 export const TOMSK_TZ = 'Asia/Tomsk';
 
+export function currentReportMonth() {
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: TOMSK_TZ, year: 'numeric', month: '2-digit',
+  }).formatToParts(new Date());
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  return year && month ? year + '-' + month : '';
+}
+
+// Границы месяца для API: от полуночи первого числа до начала следующего месяца.
+export function reportMonthRange(month: string) {
+  const start = new Date(`${month}-01T00:00:00Z`);
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TOMSK_TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  function tomskMidnight(day: Date) {
+    // В Томске в полночь UTC уже утро тех же суток, в том числе для архивных дат.
+    const [hours, minutes, seconds] = clock.format(day).split(':').map(Number);
+    return new Date(day.getTime() - ((hours * 60 + minutes) * 60 + seconds) * 1000).toISOString();
+  }
+  return { detected_from: tomskMidnight(start), detected_to: tomskMidnight(end) };
+}
+
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -42,6 +67,18 @@ export function formatDate(iso?: string | null): string {
 
 function formatHours(h: number): string {
   return h < 48 ? `${h} ч.` : `${Math.floor(h / 24)} дн.`;
+}
+
+/** Для закрытой заявки сравниваем срок только с зафиксированной датой выполнения. */
+export function deadlineBadge(due?: string | null, status?: string, completed?: string | null) {
+  if (!due || status === 'rejected') return null;
+  if (status !== 'done') return remainingInfo(due);
+  if (!completed) return { label: 'Дата выполнения неизвестна', urgent: false };
+  const delay = Date.parse(completed) - Date.parse(due);
+  if (!Number.isFinite(delay)) return null;
+  return delay > 0
+    ? { label: 'Просрочено на ' + formatHM(Math.ceil(delay / 60000)), urgent: true }
+    : { label: 'Выполнено в срок', urgent: false };
 }
 
 // Сколько осталось до планового срока (считается от текущего момента, а не хранится строкой)

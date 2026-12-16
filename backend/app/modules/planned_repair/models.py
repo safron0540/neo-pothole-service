@@ -4,6 +4,7 @@
 """
 
 from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
@@ -44,8 +45,31 @@ class PlannedRepairProposal(Base):
     decided_by: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="RESTRICT")
     )
+    contractor_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("contractors.id", ondelete="RESTRICT")
+    )
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    after_photo_id: Mapped[UUID | None] = mapped_column(ForeignKey("photos.id"))
+    completed_pits: Mapped[int | None] = mapped_column(Integer)
     decision_comment: Mapped[str | None] = mapped_column(String(1000))
     # После declined и done ямы участка считаются заново: только поданные позже этого
     counted_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PlanWork(Base):
+    """Отдельная работа на каждый цикл ремонта одного и того же участка."""
+
+    __tablename__ = "plan_work"
+    proposal_id: Mapped[int] = mapped_column(
+        ForeignKey("planned_repair_proposals.id", ondelete="CASCADE"), primary_key=True
+    )
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    contractor_id: Mapped[int] = mapped_column(ForeignKey("contractors.id"), index=True)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    planned_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    address: Mapped[str] = mapped_column(String(200))
+    district_id: Mapped[int | None] = mapped_column(BigInteger)
+    street_group: Mapped[str | None] = mapped_column(String(1))

@@ -1,6 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
-
 
 interface PaginationProps {
   currentPage: number;
@@ -9,111 +7,46 @@ interface PaginationProps {
   onPageChange: (page: number) => void;
   itemLabel?: string;
   note?: string;
-  // 'plain' — на белой карточке, 'footer' — серая полоса внизу таблицы
   variant?: 'plain' | 'footer';
 }
 
-// Макет: «Показано 4 из 18», кнопки 32×32 с радиусом 8, активная — #C42915
-export const Pagination: React.FC<PaginationProps> = ({
-  currentPage,
-  totalItems,
-  pageSize,
-  onPageChange,
-  itemLabel = '',
-  note,
-  variant = 'plain',
-}) => {
+export function Pagination({
+  currentPage, totalItems, pageSize, onPageChange, itemLabel, note, variant = 'plain',
+}: PaginationProps) {
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-
-  // Узкая колонка (очередь диспетчера): кнопки помельче и подпись короче, чтобы всё
-  // стояло в одну строку и не вылезало за карточку
-  const root = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(false);
-  useEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 420));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const getPageNumbers = () => {
-    if (totalPages <= 5) return Array.from({ length: totalPages }, (_, i) => i + 1);
-    if (currentPage <= 3) return [1, 2, 3, '...', totalPages];
-    if (currentPage >= totalPages - 2) return [1, '...', totalPages - 2, totalPages - 1, totalPages];
-    return [1, '...', currentPage, '...', totalPages];
-  };
-
-  const pages = getPageNumbers();
-  // «Показано N из M»: сколько записей показано к концу текущей страницы (стр. 2 по 4 из 8 → «8 из 8»)
   const shown = Math.min(currentPage * pageSize, totalItems);
-
-  const square = `${compact ? 'w-7 h-7' : 'w-8 h-8'} shrink-0 rounded-lg flex items-center justify-center text-sm cursor-pointer transition-colors select-none`;
-  const idle = variant === 'footer' ? 'bg-white hover:bg-neutral-200' : 'bg-neutral-100 hover:bg-neutral-200';
+  const first = Math.max(1, Math.min(currentPage - 1, totalPages - 2));
+  const pages = Array.from({ length: Math.min(3, totalPages) }, (_, index) => first + index);
+  const button = 'inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-base font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700 disabled:cursor-default disabled:opacity-60';
+  const arrow = button + ' enabled:hover:bg-neutral-100';
 
   return (
-    <div
-      ref={root}
-      className={`flex items-center select-none ${compact ? 'justify-center gap-4' : 'justify-between gap-2'} ${
-        variant === 'footer' ? 'bg-neutral-100 px-5 py-2.5' : compact ? '' : 'pt-2'
-      }`}
-    >
-      <div className="min-w-0 truncate text-sm text-neutral-600 whitespace-nowrap">
-        {totalItems > 0 ? (
-          <span>
-            {compact ? '' : 'Показано '}
-            {shown} из {totalItems.toLocaleString('ru-RU')}
-            {itemLabel ? ` ${itemLabel}` : ''}
-          </span>
-        ) : (
-          <span>Нет записей</span>
-        )}
-        {note && <span className="ml-2 text-neutral-500">• {note}</span>}
+    <nav aria-label="Переключение страниц"
+      className={'flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-white ' +
+        (variant === 'footer' ? 'px-4 py-3' : '')}>
+      <div className={note ? 'min-w-32 flex-1 text-sm text-neutral-600' : 'shrink-0 text-sm text-neutral-600'}>
+        <span className="whitespace-nowrap" aria-live="polite" title={itemLabel}>
+          {totalItems ? 'Показано ' + shown.toLocaleString('ru-RU') + ' из ' + totalItems.toLocaleString('ru-RU') : 'Нет записей'}
+        </span>
+        {note && <span className="block truncate text-xs text-neutral-500" title={note}>{note}</span>}
       </div>
-
-      <div className={`flex shrink-0 items-center ${compact ? 'gap-0.5' : 'gap-1'}`}>
-        <button
-          type="button"
-          aria-label="Предыдущая страница"
-          disabled={currentPage === 1}
-          onClick={() => onPageChange(currentPage - 1)}
-          className={`${square} ${idle} disabled:opacity-40 disabled:cursor-not-allowed`}
-        >
-          <Icon name="pagination-prev" className="h-[9px] w-[6px]" />
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <button type="button" className={arrow} aria-label="Предыдущая страница"
+          disabled={currentPage <= 1} onClick={() => onPageChange(currentPage - 1)}>
+          <Icon name="pagination-prev" className="size-9" />
         </button>
-
-        {pages.map((p, idx) => {
-          if (p === '...') {
-            return (
-              <span key={`dots-${idx}`} className="px-0.5 text-neutral-500">
-                ...
-              </span>
-            );
-          }
-          const pageNum = p as number;
-          const isActive = currentPage === pageNum;
-          return (
-            <button
-              key={pageNum}
-              type="button"
-              onClick={() => onPageChange(pageNum)}
-              className={`${square} ${isActive ? 'bg-red-700 text-white' : `${idle} text-neutral-700`}`}
-            >
-              {pageNum}
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          aria-label="Следующая страница"
-          disabled={currentPage === totalPages}
-          onClick={() => onPageChange(currentPage + 1)}
-          className={`${square} ${idle} disabled:opacity-40 disabled:cursor-not-allowed`}
-        >
-          <Icon name="pagination-next" className="h-[9px] w-[6px]" />
+        {pages.map(page => (
+          <button type="button" key={page} aria-current={page === currentPage ? 'page' : undefined}
+            className={button + (page === currentPage ? ' bg-[#C42915] text-white' : ' text-[#131B2E] hover:bg-neutral-100')}
+            onClick={() => { if (page !== currentPage) onPageChange(page); }}>
+            {page}
+          </button>
+        ))}
+        <button type="button" className={arrow} aria-label="Следующая страница"
+          disabled={currentPage >= totalPages} onClick={() => onPageChange(currentPage + 1)}>
+          <Icon name="pagination-next" className="size-9" />
         </button>
       </div>
-    </div>
+    </nav>
   );
-};
+}

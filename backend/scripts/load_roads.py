@@ -84,23 +84,29 @@ def load(conn: Connection, data: dict, groups: dict[str, dict[str, str]]) -> int
             }
         )
     if rows:
-        # Район из списка улиц главнее; иначе — район, где середина дороги (или ближайший).
-        # Группу из списка обновляем всегда, а заданную диспетчером у прочих дорог не трогаем.
+        # Не приписываем загородные дороги ближайшему району.
         conn.execute(
             text(
                 "INSERT INTO streets (osm_id, name, street_group, district_id, geom)"
-                " SELECT :osm_id, :name, :group, coalesce("
-                "  (SELECT id FROM districts WHERE name = :district),"
-                "  (SELECT rd.id FROM road_districts rd ORDER BY rd.geom <->"
-                "   ST_LineInterpolatePoint(ST_GeomFromEWKT(:geom), 0.5) LIMIT 1)),"
+                " SELECT :osm_id, :name, :group,"
+                " (SELECT rd.id FROM road_districts rd WHERE ST_Covers(rd.geom,"
+                " ST_LineInterpolatePoint(ST_GeomFromEWKT(:geom), 0.5)) ORDER BY rd.id LIMIT 1),"
                 " ST_GeogFromText(:geom)"
-                " ON CONFLICT (osm_id) DO UPDATE SET name = EXCLUDED.name,"
-                " district_id = EXCLUDED.district_id, geom = EXCLUDED.geom,"
-                " street_group = CASE WHEN :listed THEN EXCLUDED.street_group"
+                " ON CONFLICT (osm_id) DO UPDATE SET"
+                " name = CASE WHEN streets.catalog_edited THEN streets.name ELSE EXCLUDED.name END,"
+                " district_id = CASE WHEN streets.district_manual THEN streets.district_id"
+                " ELSE EXCLUDED.district_id END, geom = EXCLUDED.geom,"
+                " street_group = CASE WHEN :listed AND NOT streets.catalog_edited"
+                " THEN EXCLUDED.street_group"
                 " ELSE streets.street_group END"
             ),
             rows,
         )
+    conn.execute(
+        text(
+            "UPDATE districts d SET boundary=ST_Multi(r.geom) FROM road_districts r WHERE d.id=r.id"
+        )
+    )
     conn.execute(text("DROP TABLE road_districts"))
     return len(rows)
 
@@ -118,6 +124,13 @@ def main() -> None:
         overpass.save_json(data, args.save)
     with engine.begin() as conn:
         count = load(conn, data, read_groups())
+        from sqlalchemy.orm import Session
+
+        from scripts.reindex_geo import run
+
+        with Session(bind=conn) as session:
+            run(session)
+            session.commit()
         by_group = conn.execute(
             text("SELECT street_group, count(*) FROM streets GROUP BY 1 ORDER BY 1")
         ).all()

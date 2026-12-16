@@ -107,6 +107,17 @@ def photo_file(session: Session, photo_id: uuid.UUID, exp: int, sig: str) -> tup
 def analyze(session: Session, uploader_id: int, data: bytes, filename: str) -> PhotoAnalysis:
     """Фото «до»: проверка файла и модели. Ямы нет — 422, фото не сохраняется (REQ-019)."""
     info = check_image(data)
+    # Однотонный снимок не содержит деталей дороги, даже если модель вернула класс.
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.width * image.height > Image.MAX_IMAGE_PIXELS:
+                raise ApiError(422, "invalid_image", "Слишком большое разрешение фото")
+            image.draft("RGB", (640, 360))
+            blank = image.getcolors(maxcolors=1) is not None
+    except (OSError, ValueError) as exc:
+        raise ApiError(422, "invalid_image", "Повреждённое фото") from exc
+    if blank:
+        raise ApiError(422, "no_pit_detected", "Однотонный снимок. Сфотографируйте дефект заново")
     prediction = ml_client.predict(data, filename or f"photo.{info.extension}", info.mime_type)
     if prediction is not None and not prediction.has_pit:
         raise ApiError(422, "no_pit_detected", "Яма на фото не найдена, переснимите")

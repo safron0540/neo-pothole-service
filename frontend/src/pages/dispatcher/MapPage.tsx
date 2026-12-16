@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, Marker, GeoJSON, Tooltip, AttributionControl, 
 import L from 'leaflet';
 import type { Layer } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { api } from '../../api';
+import { api, mediaUrl, ApiError } from '../../api';
 import type {
   DefectClass,
   DispatcherRequestOut,
@@ -28,8 +28,11 @@ import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../../data/mapTiles';
 import { SelectBox } from '../../components/SelectBox';
 import { Icon } from '../../components/Icon';
 import { MapZoom } from '../../components/MapZoom';
-import { formatDateTime, remainingInfo } from '../../utils/format';
+import { formatDateTime, deadlineBadge } from '../../utils/format';
 import { CameraIcon, Spinner } from '../../components/UiIcons';
+const MAP_FILTER_STYLE =
+  '!rounded-xl !px-2 !py-0 !border-transparent !bg-[var(--color-primary)] !text-white hover:!bg-[var(--color-primary-hover)] [&>svg]:!text-white';
+
 const PERIODS: { value: string; label: string; days?: number }[] = [
   { value: 'Все', label: 'Период' },
   { value: 'week', label: 'За неделю', days: 7 },
@@ -300,6 +303,7 @@ function ClusteredMarkers({
               click: () =>
                 map.fitBounds(L.latLngBounds(items.map((p) => [p.lat, p.lon] as [number, number])).pad(0.3), {
                   maxZoom: MAX_ZOOM,
+                  paddingTopLeft: [0, 88],
                 }),
             }}
           >
@@ -315,6 +319,63 @@ function ClusteredMarkers({
 interface Panel {
   point: MapPoint;
   detail: DispatcherRequestOut | null;
+}
+
+function ContractorEditor({ detail, onUpdate }: {
+  detail: DispatcherRequestOut;
+  onUpdate: (updated: DispatcherRequestOut) => void;
+}) {
+  const { contractors } = useReference();
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const options = contractors.filter(c => c.is_active && c.id !== detail.contractor?.id);
+  const action = detail.contractor ? 'Сменить подрядчика' : 'Назначить подрядчика';
+
+  async function save() {
+    if (!selected || saving) return;
+    setSaving(true);
+    setMessage('');
+    try {
+      onUpdate(await api.setRequestContractor(detail.id, Number(selected), detail.version));
+      setEditing(false);
+      setMessage('Назначение сохранено');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setEditing(false);
+        try {
+          onUpdate(await api.getRequestById(detail.id));
+          setMessage('Заявка изменилась. Проверьте обновлённые данные.');
+        } catch {
+          setMessage('Откройте заявку заново для обновления данных.');
+        }
+      } else {
+        setMessage(err instanceof Error ? err.message : 'Не удалось сохранить назначение');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      {editing ? <>
+        <SelectBox ariaLabel="Новый подрядчик" value={selected} onChange={setSelected} disabled={saving}>
+          <option value="">Выберите подрядчика</option>
+          {options.map(c => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
+        </SelectBox>
+        <div className="flex gap-2">
+          <button className="neo-button neo-button-primary" disabled={saving || !selected} onClick={save}>Сохранить</button>
+          <button className="neo-button neo-button-secondary" disabled={saving} onClick={() => { setEditing(false); setMessage(''); }}>Отмена</button>
+        </div>
+      </> : options.length ? (
+        <button className="neo-button neo-button-secondary self-start" disabled={saving}
+          onClick={() => { setSelected(''); setMessage(''); setEditing(true); }}>{action}</button>
+      ) : <span className="text-xs">Нет доступных подрядчиков для назначения</span>}
+      {message && <span role="status" className="text-xs">{message}</span>}
+    </div>
+  );
 }
 
 type ZoneData = GeoData;
@@ -338,7 +399,13 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
   const [showZones, setShowZones] = useState(false);
 
   // Фильтры и bbox уходят на сервер — он же отдаёт готовую выборку
-  const queryKey = JSON.stringify([bbox, filters]);
+  const [revision, setRevision] = useState(0);
+  const queryKey = JSON.stringify([bbox, filters, revision]);
+
+  function updateAssignment(detail: DispatcherRequestOut) {
+    setPanel(prev => prev?.point.id === detail.id ? { ...prev, detail } : prev);
+    setRevision(value => value + 1);
+  }
   const [result, setResult] = useState<{ key: string; points: MapPoint[]; error?: string } | null>(null);
 
   useEffect(() => {
@@ -370,16 +437,6 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
     (key) => JSON.stringify(filters[key]) !== JSON.stringify(DEFAULT_FILTERS[key])
   ).length;
 
-  // Статусы выбираются по одному кликом: включить, повторный клик — выключить
-  const toggleStatus = (code: StatusCode | 'Все') =>
-    setFilters((prev) => {
-      // Только известные коды: старое значение (строка) не должно попасть в запрос
-      const current = Array.isArray(prev.status) ? prev.status.filter((c) => STATUS_CODES.includes(c)) : [];
-      return {
-        ...prev,
-        status: code === 'Все' ? [] : current.includes(code) ? current.filter((c) => c !== code) : [...current, code],
-      };
-    });
   const points = result?.points ?? [];
 
   // Тепловая карта: те же фильтры, плюс zoom — от него зависит детальность линий
@@ -407,7 +464,7 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
     return () => {
       cancelled = true;
     };
-  }, [bbox, zoom, filters, showHeatmap]);
+  }, [bbox, zoom, filters, showHeatmap, revision]);
 
 
   const visibleZones = useMemo(
@@ -430,62 +487,16 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
       });
   };
 
-  const statusList: { code: StatusCode | 'Все'; label: string; color: string }[] = [
-    { code: 'Все', label: 'Все', color: '#212121' },
-    ...STATUS_CODES.map((code) => ({ code, label: STATUS_LABEL[code], color: STATUS_COLOR[code] })),
-  ];
-
   const pit = panel?.point;
   const pitDue = panel?.detail?.planned_due_at ?? pit?.planned_due_at ?? null;
-
-  const toggleClass = (active: boolean) =>
-    `px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer text-xs font-bold ${
-      active ? 'bg-red-700 text-white shadow-sm' : 'text-neutral-800 hover:bg-white'
-    }`;
+  const badge = deadlineBadge(pitDue, panel?.detail?.status.code ?? pit?.status, panel?.detail?.completed_at);
 
   return (
     <div className="flex-1 flex flex-col h-full relative overflow-y-auto lg:overflow-hidden bg-neutral-100 text-neutral-800 antialiased">
-      {/* Шапка карты: статусы и «Заявок на карте» — первой строкой, фильтры и «Сбросить» — второй */}
-      <div className="bg-white border-b border-neutral-200 px-4 sm:px-6 py-3 z-10 flex flex-col gap-2.5 shrink-0">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="bg-neutral-100 rounded-full px-3 py-1 flex flex-wrap items-center gap-x-1 gap-y-1 text-xs border border-neutral-200">
-            <span className="font-bold text-neutral-800 mr-1">Статусы:</span>
-            {statusList.map((st) => {
-              const on = st.code === 'Все' ? filters.status.length === 0 : filters.status.includes(st.code);
-              return (
-                <button
-                  key={st.code}
-                  onClick={() => toggleStatus(st.code)}
-                  aria-pressed={on}
-                  className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full transition-colors cursor-pointer text-xs font-normal ${
-                    on
-                      ? 'bg-white border border-neutral-800 text-neutral-900'
-                      : 'border border-transparent text-neutral-700 hover:text-black'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: st.color }}></span>
-                  <span>{st.label}</span>
-                </button>
-              );
-            })}
-            {filters.status.length > 1 && (
-              <span className="text-neutral-500 ml-1">выбрано: {filters.status.length}</span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            {isLoading && <Spinner className="w-4 h-4 animate-spin text-red-700" />}
-            <span className="text-sm text-neutral-500">Заявок на карте</span>
-            <span className="min-w-12 h-9 px-3 rounded-xl bg-red-50 border border-red-100 text-red-700 text-lg font-bold flex items-center justify-center">
-              {points.length}
-            </span>
-          </div>
-        </div>
-        {result?.error && <div className="text-xs text-red-700">Не удалось загрузить заявки: {result.error}</div>}
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <SelectBox ariaLabel="Район" className="h-9" arrow="chevron" fieldClassName="!rounded-lg !py-0 !border-neutral-300" value={filters.districtId} onChange={(v) => setFilter('districtId', v)}>
+      <div className="absolute inset-x-3 top-3 z-10 rounded-2xl border border-neutral-200 bg-white p-1 shadow-md sm:inset-x-4 sm:top-4">
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:thin] [@media(max-width:1750px)]:gap-1 [@media(max-width:1750px)]:[&_button]:gap-1 [@media(max-width:1750px)]:[&_button]:!px-1.5 [@media(max-width:1750px)]:[&_button]:!text-xs">
+            <SelectBox ariaLabel="Район" className="h-11 shrink-0 max-w-[158px]" arrow="chevron" fieldClassName={MAP_FILTER_STYLE} value={filters.districtId} onChange={(v) => setFilter('districtId', v)}>
               <option value="Все">Район</option>
               {districts.map((d) => (
                 <option key={d.id} value={String(d.id)}>
@@ -496,7 +507,7 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
 
             <SelectBox
               ariaLabel="Группа улиц"
-              className="h-9" arrow="chevron" fieldClassName="!rounded-lg !py-0 !border-neutral-300"
+              className="h-11 shrink-0 max-w-[158px]" arrow="chevron" fieldClassName={MAP_FILTER_STYLE}
               value={filters.streetGroup}
               onChange={(v) => setFilter('streetGroup', v as Filters['streetGroup'])}
             >
@@ -510,7 +521,7 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
 
             <SelectBox
               ariaLabel="Класс дефекта"
-              className="h-9" arrow="chevron" fieldClassName="!rounded-lg !py-0 !border-neutral-300"
+              className="h-11 shrink-0 max-w-[158px]" arrow="chevron" fieldClassName={MAP_FILTER_STYLE}
               value={filters.defectClass}
               onChange={(v) => setFilter('defectClass', v as Filters['defectClass'])}
             >
@@ -519,7 +530,7 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
               <option value="small">Маленькая</option>
             </SelectBox>
 
-            <SelectBox ariaLabel="Подрядчик" className="h-9" arrow="chevron" fieldClassName="!rounded-lg !py-0 !border-neutral-300" value={filters.contractorId} onChange={(v) => setFilter('contractorId', v)}>
+            <SelectBox ariaLabel="Подрядчик" className="h-11 shrink-0 max-w-[158px]" arrow="chevron" fieldClassName={MAP_FILTER_STYLE} value={filters.contractorId} onChange={(v) => setFilter('contractorId', v)}>
               <option value="Все">Подрядчик</option>
               {contractors.map((c) => (
                 <option key={c.id} value={String(c.id)}>
@@ -528,38 +539,63 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
               ))}
             </SelectBox>
 
-            <SelectBox ariaLabel="Период" className="h-9" arrow="chevron" fieldClassName="!rounded-lg !py-0 !border-neutral-300" value={filters.period} onChange={(v) => setFilter('period', v)}>
+            <SelectBox ariaLabel="Период" className="h-11 shrink-0 max-w-[158px]" arrow="chevron" fieldClassName={MAP_FILTER_STYLE} value={filters.period} onChange={(v) => setFilter('period', v)}>
               {PERIODS.map((p) => (
                 <option key={p.value} value={p.value}>
                   {p.label}
                 </option>
               ))}
             </SelectBox>
+            <div className="neo-tabs h-11 flex-1 flex-nowrap gap-0.5 whitespace-nowrap border-0 bg-neutral-100 px-1 py-0" role="group" aria-label="Статусы заявок">
+              <span className="px-2 text-sm font-bold">Статусы:</span>
+              <button type="button" className="neo-tab flex-1 gap-1.5 px-2" aria-pressed={!filters.status.length}
+                onClick={() => setFilter('status', [])}>
+                <span className="size-2 rounded-full bg-neutral-800" />Все
+              </button>
+              {STATUS_CODES.map(code => {
+                const selected = filters.status.includes(code);
+                return (
+                  <button type="button" key={code} aria-pressed={selected} className="neo-tab flex-1 gap-1.5 px-2"
+                    onClick={() => setFilter('status', selected
+                      ? filters.status.filter(value => value !== code)
+                      : [...filters.status, code])}>
+                    <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_COLOR[code] }} />
+                    {STATUS_LABEL[code]}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-
-          <button
-            onClick={() => setFilters(DEFAULT_FILTERS)}
-            disabled={activeFilters === 0}
-            className="h-9 px-3 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-700 text-sm font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default disabled:hover:bg-white"
-          >
-            <Icon name="reload" className="h-3.5 w-3.5" />
-            <span>Сбросить фильтры{activeFilters > 0 ? ` (${activeFilters})` : ''}</span>
+          <button type="button" title="Сбросить фильтр" aria-label="Сбросить фильтр"
+            onClick={() => setFilters(DEFAULT_FILTERS)} disabled={!activeFilters}
+            className="neo-button neo-button-secondary h-11 shrink-0 whitespace-nowrap rounded-xl">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              strokeLinecap="round" strokeLinejoin="round" className="size-4">
+              <path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7" />
+            </svg>
+            <span className="hidden min-[1580px]:inline">Сбросить фильтр</span>
           </button>
         </div>
+        {result?.error && <div className="text-xs text-red-700">Не удалось загрузить заявки: {result.error}</div>}
       </div>
 
-      <div className="flex-1 w-full h-full min-h-[420px] relative z-0">
-        {/* Слои — прямо на карте, в одну линию сверху слева */}
-        <div className="absolute top-3 left-3 z-[1000] bg-white/95 backdrop-blur-sm p-1 rounded-xl border border-neutral-200 shadow-[0_4px_14px_rgba(0,0,0,0.18)] flex flex-wrap items-center gap-1 max-w-[calc(100%-1.5rem)]">
-          <button onClick={() => setShowHeatmap(!showHeatmap)} className={toggleClass(showHeatmap)}>
+      <div className="request-map flex-1 w-full h-full min-h-[420px] relative z-0">
+        <div role="status" className="pointer-events-none absolute map-count bottom-6 right-4 z-[1000] flex items-center gap-3 rounded-xl border border-neutral-200 bg-white py-2.5 pl-4 pr-3 text-lg font-medium shadow-md">
+          {isLoading && <Spinner className="size-4 animate-spin text-red-700" />}
+          <span>Заявок на карте</span>
+          <span className="min-w-12 rounded-lg bg-red-50 px-3 py-1 text-center text-2xl font-bold text-red-700">{result?.error ? '—' : points.length}</span>
+        </div>
+        <div role="group" aria-label="Слои карты"
+          className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] neo-tabs shadow-md max-w-[calc(100%-1.5rem)] justify-center map-layers">
+          <button onClick={() => setShowHeatmap(!showHeatmap)} aria-pressed={showHeatmap} className="neo-tab">
             <Icon name="map-heat" className={`h-3.5 w-3.5 ${showHeatmap ? 'text-white' : 'text-red-700'}`} />
             <span>Тепловая карта</span>
           </button>
-          <button onClick={() => setShowMarkers(!showMarkers)} className={toggleClass(showMarkers)}>
+          <button onClick={() => setShowMarkers(!showMarkers)} aria-pressed={showMarkers} className="neo-tab">
             <Icon name="map-markers" className={`h-3.5 w-3.5 ${showMarkers ? 'text-white' : 'text-red-700'}`} />
             <span>Маркеры</span>
           </button>
-          <button onClick={() => setShowZones(!showZones)} className={toggleClass(showZones)}>
+          <button onClick={() => setShowZones(!showZones)} aria-pressed={showZones} className="neo-tab">
             <Icon name="map-zones" className={`h-3.5 w-3.5 ${showZones ? 'text-white' : 'text-red-700'}`} />
             <span>Зоны подрядчиков</span>
           </button>
@@ -590,7 +626,7 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
             ))}
         </MapContainer>
 
-        <div className="absolute bottom-3 left-3 sm:bottom-6 sm:left-6 z-[1000] flex flex-col gap-3 w-64 max-w-[calc(100%-1.5rem)]">
+        <div className="absolute map-legends bottom-6 left-3 sm:left-6 z-[1000] flex flex-col gap-3 w-64 max-w-[calc(100%-1.5rem)]">
           {showZones && visibleZones.length > 0 && (
             <div className="bg-white rounded-2xl p-4 shadow-lg border border-neutral-200">
               <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-800 mb-2">
@@ -636,12 +672,12 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
         </div>
 
         {panel && pit && (
-          <div className="absolute top-4 right-4 left-4 sm:left-auto z-[1000] sm:w-96 max-h-[calc(100%-2rem)] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-neutral-200 p-6 flex flex-col gap-3">
+          <div className="absolute top-[82px] right-4 left-4 sm:left-auto z-[1000] sm:w-96 max-h-[calc(100%-12rem)] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-neutral-200 p-6 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span
                   className="text-xs font-bold px-2.5 py-0.5 rounded-full text-white"
-                  style={{ backgroundColor: STATUS_COLOR[pit.status] || '#212121' }}
+                  style={{ backgroundColor: STATUS_COLOR[panel.detail?.status.code ?? pit.status] || '#212121' }}
                 >
                   {panel.detail?.status.label ?? statusLabel(pit.status)}
                 </span>
@@ -659,10 +695,10 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
             {/* Ссылки на фото подписаны и живут 15 минут — не кэшируем */}
             {panel.detail?.photo_before_url && !photoFailed ? (
               <img
-                src={panel.detail.photo_before_url}
+                src={mediaUrl(panel.detail.photo_before_url)}
                 alt="Фото дефекта"
                 onError={() => setPhotoFailed(true)}
-                className="w-full h-44 rounded-2xl object-contain border border-neutral-200 bg-neutral-100"
+                className="w-full h-44 rounded-2xl object-cover border border-neutral-200 bg-neutral-100"
               />
             ) : (
               <div className="w-full h-44 rounded-2xl bg-neutral-100 border border-neutral-200 flex flex-col items-center justify-center text-neutral-400">
@@ -703,13 +739,13 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
                   <div className="font-light text-neutral-600">Плановая дата устранения</div>
                   <div className="flex items-center justify-between gap-2 mt-0.5">
                     <span className="font-bold text-neutral-800">{formatDateTime(pitDue)}</span>
-                    {pitDue && (
+                    {badge && (
                       <span
                         className={`text-xs font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                          pit.is_overdue || remainingInfo(pitDue).urgent ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
+                          badge.urgent ? 'bg-red-100 text-red-800' : (panel.detail?.status.code ?? pit.status) === 'done' ? 'bg-neutral-100 text-neutral-700' : 'bg-yellow-100 text-yellow-800'
                         }`}
                       >
-                        {remainingInfo(pitDue).label}
+                        {badge.label}
                       </span>
                     )}
                   </div>
@@ -719,13 +755,16 @@ export default function MapPage({ onNavigateToRequest }: { onNavigateToRequest?:
 
             <div className="rounded-xl bg-neutral-100 p-3">
               <div className="text-xs font-light text-neutral-600">Назначенный подрядчик</div>
-              <div className="text-sm font-bold text-neutral-900 mt-0.5">{pit.contractor?.name ?? 'Не назначен'}</div>
+              <div className="text-sm font-bold text-neutral-900 mt-0.5">{(panel.detail ? panel.detail.contractor : pit.contractor)?.name ?? 'Не назначен'}</div>
+              {panel.detail && !panel.detail.merged_into_id && ['accepted', 'in_progress'].includes(panel.detail.status.code) && (
+                <ContractorEditor key={pit.id} detail={panel.detail} onUpdate={updateAssignment} />
+              )}
             </div>
 
             <div className="border-t border-neutral-200 pt-3">
               <button
                 onClick={() => onNavigateToRequest?.(pit.id)}
-                className="w-full h-11 bg-red-700 hover:bg-red-800 active:bg-red-900 text-white text-sm font-bold rounded-xl shadow-md transition-colors cursor-pointer"
+                className="neo-button neo-button-primary w-full"
               >
                 Открыть полную карточку заявки
               </button>

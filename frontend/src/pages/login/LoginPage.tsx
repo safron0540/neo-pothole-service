@@ -1,9 +1,12 @@
+import { PasswordInput } from '../../components/PasswordInput';
 import { useState, type FormEvent } from 'react';
 import logoImg from '../../assets/logo.svg';
 import { api, ApiError, IS_DEMO, DEMO_ACCOUNTS, DEMO_PASSWORD } from '../../api';
 
-import { HardHatIcon, KeyIcon, Spinner, UserIcon } from '../../components/UiIcons';
+import { CloseIcon, HardHatIcon, KeyIcon, Spinner, UserIcon } from '../../components/UiIcons';
 interface LoginPageProps {
+  sessionExpired: boolean;
+  onDismissSessionNotice: () => void;
   onLogin: (role: 'dispatcher' | 'contractor') => void;
 }
 
@@ -12,7 +15,7 @@ interface LoginPageProps {
 const fieldClass =
   'h-12 w-full rounded-xl border-2 border-neutral-400 bg-white px-[13px] text-sm font-normal text-neutral-800 shadow-[0_4px_8px_rgba(0,0,0,0.15)] outline-none placeholder:text-neutral-400 focus:border-red-700 transition-colors';
 
-export default function LoginPage({ onLogin }: LoginPageProps) {
+export default function LoginPage({ onLogin, sessionExpired, onDismissSessionNotice }: LoginPageProps) {
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -46,7 +49,19 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   }
 
   return (
-    <main className="flex min-h-screen w-full flex-col items-center justify-center gap-4 bg-white px-4 py-8">
+    <main className="flex min-h-screen w-full flex-col items-center justify-center gap-4 bg-white page-inset py-8">
+      {sessionExpired && (
+        <div className="fixed right-4 top-4 z-10 flex w-[calc(100%-2rem)] max-w-sm items-start justify-between gap-3 rounded-xl border border-red-200 bg-white p-4 shadow-lg">
+          <div role="alert">
+            <p className="block-title">Сессия истекла</p>
+            <p className="mt-1 text-sm text-neutral-700">Войдите снова, чтобы продолжить работу.</p>
+          </div>
+          <button type="button" className="neo-button neo-button-secondary neo-button-icon"
+            aria-label="Закрыть уведомление" onClick={onDismissSessionNotice}>
+            <CloseIcon className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       <div className="w-full max-w-[460px] rounded-[22px] bg-neutral-100 px-6 pb-10 pt-8 sm:px-[66px] sm:pb-[47px] sm:pt-[41px]">
         <form onSubmit={onSubmit} className="flex w-full flex-col items-center gap-[79px]" noValidate>
           <div className="flex h-[90px] w-full max-w-[334px] items-center drop-shadow-[0_4px_4px_rgba(0,0,0,0.15)]">
@@ -68,16 +83,16 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
               />
             </label>
 
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-light text-neutral-800">Пароль</span>
-              <input
-                type="password"
+            <div className="flex flex-col gap-1">
+              <label htmlFor="login-password" className="text-xs font-light text-neutral-800">Пароль</label>
+              <PasswordInput
+                id="login-password" autoComplete="current-password"
                 placeholder="Введите пароль"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className={fieldClass}
               />
-            </label>
+            </div>
 
             {errorMessage && <p className="text-xs font-normal text-red-700">{errorMessage}</p>}
           </div>
@@ -85,7 +100,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
           <button
             type="submit"
             disabled={isLoading}
-            className="flex h-[43px] w-[187px] items-center justify-center rounded-xl bg-red-700 text-sm font-normal text-white shadow-[0_4px_4px_rgba(0,0,0,0.15)] transition-colors hover:bg-red-800 disabled:opacity-50 cursor-pointer"
+            className="neo-button neo-button-primary h-[43px] w-[187px]"
           >
             {isLoading ? <Spinner className="h-5 w-5 animate-spin" /> : 'Войти'}
           </button>

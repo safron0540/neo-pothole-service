@@ -18,6 +18,7 @@ from app.modules.requests.schemas import (
     CitizenRequestSummary,
     ClassChange,
     ContractorAssign,
+    ContractorRequestCounts,
     ContractorRequestOut,
     DispatcherRequestOut,
     DispatcherRequestSummary,
@@ -102,7 +103,9 @@ def list_requests(
     overdue: bool | None = None,
     detected_from: datetime | None = None,
     detected_to: datetime | None = None,
-    sort: Annotated[str, Query(pattern="^(priority|detected_at)$")] = "priority",
+    sort: Annotated[
+        str, Query(pattern="^(priority|detected_at|oldest|defect_class|street_group|contractor)$")
+    ] = "priority",
     *,
     user: DispatcherUser,
     session: DbSession,
@@ -324,9 +327,23 @@ def map_heatmap(
     summary="Заявки моей организации",
 )
 def contractor_requests(
-    user: ContractorStaff, paging: Paging, session: DbSession, overdue: bool | None = None
+    user: ContractorStaff,
+    paging: Paging,
+    session: DbSession,
+    overdue: bool | None = None,
+    status_: Annotated[StatusCode | None, Query(alias="status")] = None,
 ) -> Page[RequestSummary]:
-    return service.contractor_requests(session, user.contractor_id, paging, overdue)
+    return service.contractor_requests(session, user.contractor_id, paging, overdue, status_)
+
+
+@router.get(
+    "/contractor/requests/counts",
+    response_model=ContractorRequestCounts,
+    tags=["contractor"],
+    summary="Счётчики заявок моей организации",
+)
+def contractor_counts(user: ContractorStaff, session: DbSession) -> ContractorRequestCounts:
+    return service.contractor_request_counts(session, user.contractor_id)
 
 
 @router.get(

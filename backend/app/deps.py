@@ -6,10 +6,12 @@ from typing import Annotated
 from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.errors import ApiError
+from app.modules.auth.models import ContractorUser, RefreshToken, User
 from app.modules.auth.security import decode_access_token
 
 # auto_error=False: без токена отвечаем 401 в общем формате ошибок, а не 403 FastAPI
@@ -25,11 +27,28 @@ class CurrentUser:
     contractor_id: int | None = None
 
 
-def current_user(token: Token) -> CurrentUser:
+def current_user(token: Token, session: DbSession) -> CurrentUser:
     payload = decode_access_token(token.credentials) if token else None
-    if payload is None:
+    if payload is None or not isinstance(payload.get("sid"), int):
         raise ApiError(401, "unauthorized", "Нужен вход: токен отсутствует или истёк")
-    return CurrentUser(id=int(payload["sub"]), role=payload["role"], contractor_id=payload["cid"])
+    row = session.execute(
+        select(User.id, User.role, ContractorUser.contractor_id)
+        .join(RefreshToken, RefreshToken.user_id == User.id)
+        .outerjoin(ContractorUser, ContractorUser.user_id == User.id)
+        .where(
+            RefreshToken.id == payload["sid"],
+            RefreshToken.revoked_at.is_(None),
+            RefreshToken.expires_at > func.now(),
+            User.is_active,
+        )
+    ).one_or_none()
+    if row is None or (str(row.id), row.role, row.contractor_id) != (
+        payload["sub"],
+        payload["role"],
+        payload["cid"],
+    ):
+        raise ApiError(401, "unauthorized", "Сессия завершена. Войдите снова")
+    return CurrentUser(*row)
 
 
 def require(*roles: str):

@@ -38,6 +38,14 @@ def test_bz_3_password_strength(password, ok):
     assert validators.is_strong_password(password) is ok
 
 
+@pytest.mark.parametrize(
+    ("password", "ok"),
+    [("Abc12345", False), ("Abc123456", True), ("Абв123456", False), ("ABCD12345", False)],
+)
+def test_citizen_password_v05(password, ok):
+    assert validators.is_citizen_password(password) is ok
+
+
 def test_req_048_bbox_leaflet_order():
     assert validators.parse_bbox("84.9,56.4,85.1,56.5") == (84.9, 56.4, 85.1, 56.5)
 

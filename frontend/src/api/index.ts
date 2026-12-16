@@ -10,9 +10,10 @@ import type { RealApi } from './real';
 import { createDemoApi } from './demo';
 
 export { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo';
+export { mediaUrl } from './real';
 
 export type * from './types';
-export { ApiError, session, AUTH_EXPIRED_EVENT } from './core';
+export { ApiError, session, AUTH_EXPIRED_EVENT, AUTH_EXPIRED_STORAGE_KEY, KEYS } from './core';
 
 export const IS_DEMO: boolean = Boolean(
   import.meta.env.VITE_DEMO === 'true' || (import.meta.env.DEV && !import.meta.env.VITE_API_BASE_URL)

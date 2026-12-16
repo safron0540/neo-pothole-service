@@ -1,7 +1,6 @@
 """Пользователи и доступ: учётные записи, профили ролей, согласия, refresh-токены.
 
-Поля и ограничения — docs/db-schema.md, раздел 4.2. Пользователей не удаляем,
-а отключаем (is_active = false), поэтому CASCADE срабатывает только при ручной чистке.
+При удалении сотрудника сохраняем запись для истории заявок и заметок.
 """
 
 from datetime import datetime
@@ -38,6 +37,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(12))
     password_hash: Mapped[str] = mapped_column(String(255))  # argon2, сам пароль не хранится
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -50,6 +50,7 @@ class Citizen(Base):
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     phone: Mapped[str] = mapped_column(String(16), unique=True)  # E.164
+    patronymic: Mapped[str | None] = mapped_column(String(100))
 
 
 class ContractorUser(Base):
