@@ -76,10 +76,6 @@ backups/
 # Кэш линтера
 .ruff_cache/
 
-# Скрипт деплоя живёт только на сервере (/workspace/deploy.sh)
-/deploy.sh
-
-
 !frontend/src/data/
 # Ключи (Firebase и т. п.): только на сервере
 /secrets/
